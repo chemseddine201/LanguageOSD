@@ -23,6 +23,7 @@
 #include "app/util.hpp"
 #include "app/settings_store.hpp"
 #include "app/language.hpp"
+#include "app/app_state.hpp"
 
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
@@ -41,25 +42,7 @@ using namespace languageosd;
 using namespace Gdiplus;
 
 // ---- Globals ----
-static Settings g_settings;
-static Settings g_settingsPending; // edited live in the settings panel
-static Settings g_settingsBackup;  // snapshot for Cancel
 
-static HINSTANCE g_hInst = nullptr;
-static HWND g_hOSD = nullptr;
-static HWND g_hTray = nullptr;
-static HWND g_hSettings = nullptr;
-static HICON g_hTrayIcon = nullptr;
-static HICON g_hIconLarge = nullptr;
-static HICON g_hIconSmall = nullptr;
-static NOTIFYICONDATAW g_nid = {};
-static UINT g_msgTaskbarCreated = 0;
-static bool g_paused = false;
-static bool g_hotkeyRegistered = false;
-static bool g_settingsOpen = false;
-static bool g_updatingUi = false;
-static HKL g_lastHKL = nullptr;
-static HWND g_lastForeground = nullptr;
 static std::wstring g_text;
 static int g_alpha = 0;
 static int g_opacityAlpha = 0;
@@ -89,30 +72,30 @@ static void HidePreviewOSD();
 static void RecreateOSDFont() {
     if (g_osdFont) { DeleteObject(g_osdFont); g_osdFont = nullptr; }
     g_osdFont = CreateFontW(
-        -g_settings.fontSize, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+        -App().settings.fontSize, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
         DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
 }
 
 static void ApplyOSDRegion() {
-    if (!g_hOSD) return;
+    if (!App().hOSD) return;
     HRGN rgn = CreateRoundRectRgn(0, 0, OSD_WIDTH + 1, OSD_HEIGHT + 1, 16, 16);
-    if (rgn) SetWindowRgn(g_hOSD, rgn, TRUE);
+    if (rgn) SetWindowRgn(App().hOSD, rgn, TRUE);
 }
 
 static void UpdateOSDPosition() {
-    if (!g_hOSD) return;
+    if (!App().hOSD) return;
     // While the settings panel is open the overlay is a live preview and must
     // stay on the panel's monitor, even if another app currently has focus.
-    HWND anchor = (g_settingsOpen && g_hSettings) ? g_hSettings : GetForegroundWindow();
+    HWND anchor = (App().settingsOpen && App().hSettings) ? App().hSettings : GetForegroundWindow();
     HMONITOR hm = anchor ? MonitorFromWindow(anchor, MONITOR_DEFAULTTONEAREST)
-                         : MonitorFromWindow(g_hOSD, MONITOR_DEFAULTTOPRIMARY);
+                         : MonitorFromWindow(App().hOSD, MONITOR_DEFAULTTOPRIMARY);
     MONITORINFO mi = { sizeof(mi) };
     GetMonitorInfoW(hm, &mi);
     const RECT& work = mi.rcWork;
     int w = OSD_WIDTH, h = OSD_HEIGHT;
     int x = work.left, y = work.top;
-    switch (g_settings.location) {
+    switch (App().settings.location) {
     case 0: x = work.left; y = work.top; break;
     case 1: x = work.left + (work.right - work.left - w) / 2; y = work.top; break;
     case 2: x = work.right - w; y = work.top; break;
@@ -124,18 +107,18 @@ static void UpdateOSDPosition() {
     case 8: x = work.right - w; y = work.bottom - h; break;
     }
     x += 10; y += 10;
-    SetWindowPos(g_hOSD, HWND_TOPMOST, x, y, w, h,
+    SetWindowPos(App().hOSD, HWND_TOPMOST, x, y, w, h,
         SWP_NOACTIVATE | SWP_NOOWNERZORDER);
 }
 
 static void PaintOSD(HDC hdc) {
     RECT rc = { 0, 0, OSD_WIDTH, OSD_HEIGHT };
-    HBRUSH bg = CreateSolidBrush(g_settings.bgColor);
+    HBRUSH bg = CreateSolidBrush(App().settings.bgColor);
     FillRect(hdc, &rc, bg);
     DeleteObject(bg);
 
     SetBkMode(hdc, TRANSPARENT);
-    SetTextColor(hdc, g_settings.fontColor);
+    SetTextColor(hdc, App().settings.fontColor);
     HFONT font = g_osdFont ? g_osdFont : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
     HFONT old = (HFONT)SelectObject(hdc, font);
     RECT tr = { 12, 8, OSD_WIDTH - 12, OSD_HEIGHT - 8 };
@@ -150,7 +133,7 @@ static void PaintOSD(HDC hdc) {
         double scaleW = (double)availW / (double)(sz.cx > 0 ? sz.cx : 1);
         double scaleH = (double)availH / (double)(sz.cy > 0 ? sz.cy : 1);
         double k = scaleW < scaleH ? scaleW : scaleH;
-        int newHeight = (int)(g_settings.fontSize * k) - 1;
+        int newHeight = (int)(App().settings.fontSize * k) - 1;
         if (newHeight < 8) newHeight = 8;
         LOGFONTW lf = {};
         if (GetObjectW(font, sizeof(lf), &lf)) {
@@ -184,30 +167,30 @@ static LRESULT CALLBACK OSDProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 }
 
 static int OpacityToAlpha() {
-    return ClampInt((255 * g_settings.opacity) / 100, 1, 255);
+    return ClampInt((255 * App().settings.opacity) / 100, 1, 255);
 }
 
 static void ShowOSD(int displayMs) {
-    if (!g_hOSD) return;
+    if (!App().hOSD) return;
     g_fading = false;
     g_opacityAlpha = OpacityToAlpha();
     g_alpha = g_opacityAlpha;
-    SetLayeredWindowAttributes(g_hOSD, 0, (BYTE)g_alpha, LWA_ALPHA);
+    SetLayeredWindowAttributes(App().hOSD, 0, (BYTE)g_alpha, LWA_ALPHA);
     UpdateOSDPosition();
-    ShowWindow(g_hOSD, SW_SHOWNOACTIVATE);
-    InvalidateRect(g_hOSD, nullptr, TRUE);
-    if (g_hTray) {
-        KillTimer(g_hTray, TIMER_HIDE);
-        KillTimer(g_hTray, TIMER_FADE);
-        SetTimer(g_hTray, TIMER_HIDE, (UINT)(displayMs > 0 ? displayMs : 1), nullptr);
+    ShowWindow(App().hOSD, SW_SHOWNOACTIVATE);
+    InvalidateRect(App().hOSD, nullptr, TRUE);
+    if (App().hTray) {
+        KillTimer(App().hTray, TIMER_HIDE);
+        KillTimer(App().hTray, TIMER_FADE);
+        SetTimer(App().hTray, TIMER_HIDE, (UINT)(displayMs > 0 ? displayMs : 1), nullptr);
     }
 }
 
 static void StartFade() {
     g_fading = true;
-    if (g_hTray) {
-        KillTimer(g_hTray, TIMER_HIDE);
-        SetTimer(g_hTray, TIMER_FADE, FADE_STEP_MS, nullptr);
+    if (App().hTray) {
+        KillTimer(App().hTray, TIMER_HIDE);
+        SetTimer(App().hTray, TIMER_FADE, FADE_STEP_MS, nullptr);
     }
 }
 
@@ -217,38 +200,38 @@ static void TickFade() {
     g_alpha -= step;
     if (g_alpha <= 0) {
         g_alpha = 0;
-        if (g_hTray) KillTimer(g_hTray, TIMER_FADE);
-        if (g_hOSD) ShowWindow(g_hOSD, SW_HIDE);
+        if (App().hTray) KillTimer(App().hTray, TIMER_FADE);
+        if (App().hOSD) ShowWindow(App().hOSD, SW_HIDE);
         g_fading = false;
-    } else if (g_hOSD) {
-        SetLayeredWindowAttributes(g_hOSD, 0, (BYTE)g_alpha, LWA_ALPHA);
+    } else if (App().hOSD) {
+        SetLayeredWindowAttributes(App().hOSD, 0, (BYTE)g_alpha, LWA_ALPHA);
     }
 }
 
 // ---- Detection ----
 static void PollForChanges() {
-    if (g_settingsOpen) return;
+    if (App().settingsOpen) return;
     ForegroundInfo info = GetForegroundInfo();
     if (!info.hwnd) return;
-    if (!g_lastForeground) {
-        g_lastForeground = info.hwnd;
-        g_lastHKL = info.hkl;
+    if (!App().lastForeground) {
+        App().lastForeground = info.hwnd;
+        App().lastHKL = info.hkl;
         return;
     }
-    if (info.hwnd != g_lastForeground || info.hkl != g_lastHKL) {
-        g_lastForeground = info.hwnd;
-        g_lastHKL = info.hkl;
+    if (info.hwnd != App().lastForeground || info.hkl != App().lastHKL) {
+        App().lastForeground = info.hwnd;
+        App().lastHKL = info.hkl;
         g_text = BuildText(info.hkl);
-        ShowOSD(g_settings.autoDisplayMs);
+        ShowOSD(App().settings.autoDisplayMs);
     }
 }
 
 static void ShowCurrentLanguageOSD() {
     ForegroundInfo info = GetForegroundInfo();
-    g_lastForeground = info.hwnd;
-    g_lastHKL = info.hkl;
+    App().lastForeground = info.hwnd;
+    App().lastHKL = info.hkl;
     g_text = BuildText(info.hkl);
-    ShowOSD(g_settings.hotkeyDisplayMs);
+    ShowOSD(App().settings.hotkeyDisplayMs);
 }
 
 // ==== Settings UI ====
@@ -786,7 +769,7 @@ static void RegisterUiClasses() {
     auto reg = [](const wchar_t* name, WNDPROC proc) {
         WNDCLASSW wc = {};
         wc.lpfnWndProc = proc;
-        wc.hInstance = g_hInst;
+        wc.hInstance = App().hInst;
         wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
         wc.lpszClassName = name;
         RegisterClassW(&wc);
@@ -818,7 +801,7 @@ static void ApplyUiFonts(HWND hwnd) {
 static HWND MakeLabel(HWND parent, const wchar_t* text, int id, bool secondary) {
     HWND h = CreateWindowExW(0, L"STATIC", text,
         WS_CHILD | WS_VISIBLE | SS_LEFT | SS_CENTERIMAGE | SS_NOPREFIX,
-        0, 0, 10, 10, parent, (HMENU)(INT_PTR)id, g_hInst, nullptr);
+        0, 0, 10, 10, parent, (HMENU)(INT_PTR)id, App().hInst, nullptr);
     if (h) {
         SendMessageW(h, WM_SETFONT, (WPARAM)g_uiFontNormal, FALSE);
         if (secondary) SetWindowLongPtrW(h, GWLP_USERDATA, 1);
@@ -829,7 +812,7 @@ static HWND MakeLabel(HWND parent, const wchar_t* text, int id, bool secondary) 
 static HWND MakeEdit(HWND parent, int id, bool withSpin) {
     HWND h = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_NUMBER | ES_RIGHT | ES_AUTOHSCROLL,
-        0, 0, 10, 10, parent, (HMENU)(INT_PTR)id, g_hInst, nullptr);
+        0, 0, 10, 10, parent, (HMENU)(INT_PTR)id, App().hInst, nullptr);
     if (h) {
         SendMessageW(h, WM_SETFONT, (WPARAM)g_uiFontNormal, FALSE);
         int leftMargin = (int)lroundf(6.0f * g_m.scale);
@@ -842,7 +825,7 @@ static HWND MakeEdit(HWND parent, int id, bool withSpin) {
 static HWND MakeSpin(HWND parent, int id, HWND buddy, int minV, int maxV) {
     HWND h = CreateWindowExW(0, L"msctls_updown32", L"",
         WS_CHILD | WS_VISIBLE | UDS_SETBUDDYINT | UDS_ARROWKEYS | UDS_NOTHOUSANDS | UDS_HOTTRACK,
-        0, 0, 10, 10, parent, (HMENU)(INT_PTR)id, g_hInst, nullptr);
+        0, 0, 10, 10, parent, (HMENU)(INT_PTR)id, App().hInst, nullptr);
     if (h) {
         SendMessageW(h, UDM_SETBUDDY, (WPARAM)buddy, 0);
         SendMessageW(h, UDM_SETRANGE32, (WPARAM)minV, (LPARAM)maxV);
@@ -853,14 +836,14 @@ static HWND MakeSpin(HWND parent, int id, HWND buddy, int minV, int maxV) {
 static HWND MakeButton(HWND parent, int id, const wchar_t* text, bool isDefault) {
     DWORD style = WS_CHILD | WS_VISIBLE | WS_TABSTOP | (isDefault ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON);
     HWND h = CreateWindowExW(0, L"BUTTON", text, style, 0, 0, 10, 10, parent,
-        (HMENU)(INT_PTR)id, g_hInst, nullptr);
+        (HMENU)(INT_PTR)id, App().hInst, nullptr);
     if (h) SendMessageW(h, WM_SETFONT, (WPARAM)g_uiFontNormal, FALSE);
     return h;
 }
 
 static HWND MakeSwatch(HWND parent, int id) {
     return CreateWindowExW(0, SWATCH_CLASS, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
-        0, 0, 10, 10, parent, (HMENU)(INT_PTR)id, g_hInst, nullptr);
+        0, 0, 10, 10, parent, (HMENU)(INT_PTR)id, App().hInst, nullptr);
 }
 
 static void PositionSettingsControls();
@@ -903,17 +886,17 @@ static void CreateSettingsControls(HWND hwnd) {
 
     g_ui.pauseChk = CreateWindowExW(0, L"BUTTON", L"Start paused (resume from the tray menu)",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
-        0, 0, 10, 10, hwnd, (HMENU)(INT_PTR)IDC_PAUSE_CHK, g_hInst, nullptr);
+        0, 0, 10, 10, hwnd, (HMENU)(INT_PTR)IDC_PAUSE_CHK, App().hInst, nullptr);
     if (g_ui.pauseChk) SendMessageW(g_ui.pauseChk, WM_SETFONT, (WPARAM)g_uiFontNormal, FALSE);
 
     // Position card
     g_ui.picker = CreateWindowExW(0, PICKER_CLASS, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
-        0, 0, 10, 10, hwnd, (HMENU)(INT_PTR)IDC_POSITION_PICKER, g_hInst, nullptr);
+        0, 0, 10, 10, hwnd, (HMENU)(INT_PTR)IDC_POSITION_PICKER, App().hInst, nullptr);
 
     // Appearance card
     g_ui.lblOpacity = MakeLabel(hwnd, L"Opacity", 0, false);
     g_ui.opacitySlider = CreateWindowExW(0, SLIDER_CLASS, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
-        0, 0, 10, 10, hwnd, (HMENU)(INT_PTR)IDC_OPACITY_SLIDER, g_hInst, nullptr);
+        0, 0, 10, 10, hwnd, (HMENU)(INT_PTR)IDC_OPACITY_SLIDER, App().hInst, nullptr);
     g_ui.opacityEdit = MakeEdit(hwnd, IDC_OPACITY_EDIT, false);
     g_ui.opacityUnit = MakeLabel(hwnd, L"%", 0, true);
 
@@ -943,7 +926,7 @@ static void CreateSettingsControls(HWND hwnd) {
 }
 
 static void PositionSettingsControls() {
-    if (!g_hSettings) return;
+    if (!App().hSettings) return;
     float s = g_m.scale;
     int gap = (int)lroundf(8.0f * s);
     int innerL = g_m.marginX + g_m.cardPadX;
@@ -1022,14 +1005,14 @@ static void DrawPreviewBox(Graphics& g) {
     GraphicsPath path;
     AddRoundRect(path, pr, 8.0f * s);
 
-    int alpha = ClampInt((255 * g_settingsPending.opacity) / 100, 0, 255);
-    SolidBrush bg(Color((BYTE)alpha, GetRValue(g_settingsPending.bgColor),
-        GetGValue(g_settingsPending.bgColor), GetBValue(g_settingsPending.bgColor)));
+    int alpha = ClampInt((255 * App().settingsPending.opacity) / 100, 0, 255);
+    SolidBrush bg(Color((BYTE)alpha, GetRValue(App().settingsPending.bgColor),
+        GetGValue(App().settingsPending.bgColor), GetBValue(App().settingsPending.bgColor)));
     g.FillPath(&bg, &path);
     Pen border(Color(255, 0xD5, 0xD5, 0xD5), 1.0f);
     g.DrawPath(&border, &path);
 
-    float px = (float)g_settingsPending.fontSize * 0.5f;
+    float px = (float)App().settingsPending.fontSize * 0.5f;
     if (px < 9.0f) px = 9.0f;
     if (px > 22.0f) px = 22.0f;
     px *= s;
@@ -1040,8 +1023,8 @@ static void DrawPreviewBox(Graphics& g) {
     fmt.SetAlignment(StringAlignmentCenter);
     fmt.SetLineAlignment(StringAlignmentCenter);
     fmt.SetFormatFlags(StringFormatFlagsNoWrap);
-    SolidBrush tb(Color((BYTE)alpha, GetRValue(g_settingsPending.fontColor),
-        GetGValue(g_settingsPending.fontColor), GetBValue(g_settingsPending.fontColor)));
+    SolidBrush tb(Color((BYTE)alpha, GetRValue(App().settingsPending.fontColor),
+        GetGValue(App().settingsPending.fontColor), GetBValue(App().settingsPending.fontColor)));
     g.DrawString(L"EN  English", -1, &font, pr, &fmt, &tb);
 }
 
@@ -1090,7 +1073,7 @@ static void PaintSettings(HDC hdc, HWND hwnd) {
     cardTitle(g_m.rcAppearance, L"Appearance");
 
     // Selected position text
-    int loc = ClampInt(g_settingsPending.location, 0, LOCATION_COUNT - 1);
+    int loc = ClampInt(App().settingsPending.location, 0, LOCATION_COUNT - 1);
     RECT pr = g_m.rcPositionText;
     RECT cap = MakeRect(pr.left, pr.top, pr.right, pr.top + (int)lroundf(16.0f * s));
     SelectObject(hdc, g_uiFontSubtitle);
@@ -1114,107 +1097,107 @@ static void PaintSettings(HDC hdc, HWND hwnd) {
 // ---- Live apply / preview ----
 static void ApplySettingsToOSD() {
     RecreateOSDFont();
-    if (g_hOSD) {
+    if (App().hOSD) {
         g_opacityAlpha = OpacityToAlpha();
-        if (!g_fading && IsWindowVisible(g_hOSD)) {
+        if (!g_fading && IsWindowVisible(App().hOSD)) {
             g_alpha = g_opacityAlpha;
-            SetLayeredWindowAttributes(g_hOSD, 0, (BYTE)g_alpha, LWA_ALPHA);
+            SetLayeredWindowAttributes(App().hOSD, 0, (BYTE)g_alpha, LWA_ALPHA);
         }
         UpdateOSDPosition();
-        InvalidateRect(g_hOSD, nullptr, TRUE);
+        InvalidateRect(App().hOSD, nullptr, TRUE);
     }
-    if (g_hTray) {
-        KillTimer(g_hTray, TIMER_POLL);
-        SetTimer(g_hTray, TIMER_POLL, (UINT)ClampInt(g_settings.pollIntervalMs, POLL_MIN, POLL_MAX), nullptr);
+    if (App().hTray) {
+        KillTimer(App().hTray, TIMER_POLL);
+        SetTimer(App().hTray, TIMER_POLL, (UINT)ClampInt(App().settings.pollIntervalMs, POLL_MIN, POLL_MAX), nullptr);
     }
 }
 
 static void ShowPreviewOSD() {
-    if (!g_hOSD) return;
-    if (g_hTray) {
-        KillTimer(g_hTray, TIMER_HIDE);
-        KillTimer(g_hTray, TIMER_FADE);
+    if (!App().hOSD) return;
+    if (App().hTray) {
+        KillTimer(App().hTray, TIMER_HIDE);
+        KillTimer(App().hTray, TIMER_FADE);
     }
     g_fading = false;
     g_text = L"EN  English";
     g_opacityAlpha = OpacityToAlpha();
     g_alpha = g_opacityAlpha;
-    SetLayeredWindowAttributes(g_hOSD, 0, (BYTE)g_alpha, LWA_ALPHA);
+    SetLayeredWindowAttributes(App().hOSD, 0, (BYTE)g_alpha, LWA_ALPHA);
     UpdateOSDPosition();
-    ShowWindow(g_hOSD, SW_SHOWNOACTIVATE);
-    InvalidateRect(g_hOSD, nullptr, TRUE);
+    ShowWindow(App().hOSD, SW_SHOWNOACTIVATE);
+    InvalidateRect(App().hOSD, nullptr, TRUE);
 }
 
 static void HidePreviewOSD() {
-    if (g_hTray) {
-        KillTimer(g_hTray, TIMER_HIDE);
-        KillTimer(g_hTray, TIMER_FADE);
+    if (App().hTray) {
+        KillTimer(App().hTray, TIMER_HIDE);
+        KillTimer(App().hTray, TIMER_FADE);
     }
     g_fading = false;
-    if (g_hOSD) ShowWindow(g_hOSD, SW_HIDE);
+    if (App().hOSD) ShowWindow(App().hOSD, SW_HIDE);
 }
 
 static void ApplyPendingPreview() {
-    g_settings = g_settingsPending;
-    g_settings.autoDisplayMs = ClampInt(g_settings.autoDisplayMs, SHOWTIME_MIN, SHOWTIME_MAX);
-    g_settings.hotkeyDisplayMs = ClampInt(g_settings.hotkeyDisplayMs, HOTKEYTIME_MIN, HOTKEYTIME_MAX);
-    g_settings.pollIntervalMs = ClampInt(g_settings.pollIntervalMs, POLL_MIN, POLL_MAX);
-    g_settings.location = ClampInt(g_settings.location, 0, LOCATION_COUNT - 1);
-    g_settings.opacity = ClampInt(g_settings.opacity, OPACITY_MIN, OPACITY_MAX);
-    g_settings.fontSize = ClampInt(g_settings.fontSize, FONTSIZE_MIN, FONTSIZE_MAX);
+    App().settings = App().settingsPending;
+    App().settings.autoDisplayMs = ClampInt(App().settings.autoDisplayMs, SHOWTIME_MIN, SHOWTIME_MAX);
+    App().settings.hotkeyDisplayMs = ClampInt(App().settings.hotkeyDisplayMs, HOTKEYTIME_MIN, HOTKEYTIME_MAX);
+    App().settings.pollIntervalMs = ClampInt(App().settings.pollIntervalMs, POLL_MIN, POLL_MAX);
+    App().settings.location = ClampInt(App().settings.location, 0, LOCATION_COUNT - 1);
+    App().settings.opacity = ClampInt(App().settings.opacity, OPACITY_MIN, OPACITY_MAX);
+    App().settings.fontSize = ClampInt(App().settings.fontSize, FONTSIZE_MIN, FONTSIZE_MAX);
 
     ApplySettingsToOSD();
-    if (g_hSettings) {
-        InvalidateRect(g_hSettings, &g_m.rcHeader, FALSE);
-        InvalidateRect(g_hSettings, &g_m.rcPreview, FALSE);
-        InvalidateRect(g_hSettings, &g_m.rcPositionText, FALSE);
+    if (App().hSettings) {
+        InvalidateRect(App().hSettings, &g_m.rcHeader, FALSE);
+        InvalidateRect(App().hSettings, &g_m.rcPreview, FALSE);
+        InvalidateRect(App().hSettings, &g_m.rcPositionText, FALSE);
     }
-    if (g_settingsOpen) ShowPreviewOSD();
+    if (App().settingsOpen) ShowPreviewOSD();
 }
 
 static void LoadSettingsIntoControls(HWND hwnd) {
     if (!hwnd) return;
-    bool prev = g_updatingUi;
-    g_updatingUi = true;
+    bool prev = App().updatingUi;
+    App().updatingUi = true;
 
-    SetDlgItemInt(hwnd, IDC_SHOWTIME_EDIT, g_settingsPending.autoDisplayMs, FALSE);
-    SendDlgItemMessageW(hwnd, IDC_SHOWTIME_SPIN, UDM_SETPOS32, 0, g_settingsPending.autoDisplayMs);
-    SetDlgItemInt(hwnd, IDC_HOTKEY_EDIT, g_settingsPending.hotkeyDisplayMs, FALSE);
-    SendDlgItemMessageW(hwnd, IDC_HOTKEY_SPIN, UDM_SETPOS32, 0, g_settingsPending.hotkeyDisplayMs);
-    SetDlgItemInt(hwnd, IDC_POLL_EDIT, g_settingsPending.pollIntervalMs, FALSE);
-    SendDlgItemMessageW(hwnd, IDC_POLL_SPIN, UDM_SETPOS32, 0, g_settingsPending.pollIntervalMs);
-    SetDlgItemInt(hwnd, IDC_FONTSIZE_EDIT, g_settingsPending.fontSize, FALSE);
-    SendDlgItemMessageW(hwnd, IDC_FONTSIZE_SPIN, UDM_SETPOS32, 0, g_settingsPending.fontSize);
+    SetDlgItemInt(hwnd, IDC_SHOWTIME_EDIT, App().settingsPending.autoDisplayMs, FALSE);
+    SendDlgItemMessageW(hwnd, IDC_SHOWTIME_SPIN, UDM_SETPOS32, 0, App().settingsPending.autoDisplayMs);
+    SetDlgItemInt(hwnd, IDC_HOTKEY_EDIT, App().settingsPending.hotkeyDisplayMs, FALSE);
+    SendDlgItemMessageW(hwnd, IDC_HOTKEY_SPIN, UDM_SETPOS32, 0, App().settingsPending.hotkeyDisplayMs);
+    SetDlgItemInt(hwnd, IDC_POLL_EDIT, App().settingsPending.pollIntervalMs, FALSE);
+    SendDlgItemMessageW(hwnd, IDC_POLL_SPIN, UDM_SETPOS32, 0, App().settingsPending.pollIntervalMs);
+    SetDlgItemInt(hwnd, IDC_FONTSIZE_EDIT, App().settingsPending.fontSize, FALSE);
+    SendDlgItemMessageW(hwnd, IDC_FONTSIZE_SPIN, UDM_SETPOS32, 0, App().settingsPending.fontSize);
 
-    SetDlgItemInt(hwnd, IDC_OPACITY_EDIT, g_settingsPending.opacity, FALSE);
+    SetDlgItemInt(hwnd, IDC_OPACITY_EDIT, App().settingsPending.opacity, FALSE);
     if (g_ui.opacitySlider) {
-        SetWindowLongPtrW(g_ui.opacitySlider, GWLP_USERDATA, g_settingsPending.opacity);
+        SetWindowLongPtrW(g_ui.opacitySlider, GWLP_USERDATA, App().settingsPending.opacity);
         InvalidateRect(g_ui.opacitySlider, nullptr, FALSE);
     }
     if (g_ui.picker) {
-        SetWindowLongPtrW(g_ui.picker, GWLP_USERDATA, g_settingsPending.location);
+        SetWindowLongPtrW(g_ui.picker, GWLP_USERDATA, App().settingsPending.location);
         InvalidateRect(g_ui.picker, nullptr, FALSE);
     }
     if (g_ui.bgSwatch) {
-        SetWindowLongPtrW(g_ui.bgSwatch, GWLP_USERDATA, (LONG_PTR)g_settingsPending.bgColor);
+        SetWindowLongPtrW(g_ui.bgSwatch, GWLP_USERDATA, (LONG_PTR)App().settingsPending.bgColor);
         InvalidateRect(g_ui.bgSwatch, nullptr, FALSE);
     }
     if (g_ui.fgSwatch) {
-        SetWindowLongPtrW(g_ui.fgSwatch, GWLP_USERDATA, (LONG_PTR)g_settingsPending.fontColor);
+        SetWindowLongPtrW(g_ui.fgSwatch, GWLP_USERDATA, (LONG_PTR)App().settingsPending.fontColor);
         InvalidateRect(g_ui.fgSwatch, nullptr, FALSE);
     }
-    SetDlgItemTextW(hwnd, IDC_BGCOLOR_TEXT, FormatHexColor(g_settingsPending.bgColor).c_str());
-    SetDlgItemTextW(hwnd, IDC_FGCOLOR_TEXT, FormatHexColor(g_settingsPending.fontColor).c_str());
+    SetDlgItemTextW(hwnd, IDC_BGCOLOR_TEXT, FormatHexColor(App().settingsPending.bgColor).c_str());
+    SetDlgItemTextW(hwnd, IDC_FGCOLOR_TEXT, FormatHexColor(App().settingsPending.fontColor).c_str());
     if (g_ui.pauseChk) {
-        SendMessageW(g_ui.pauseChk, BM_SETCHECK, g_settingsPending.pauseOnStartup ? BST_CHECKED : BST_UNCHECKED, 0);
+        SendMessageW(g_ui.pauseChk, BM_SETCHECK, App().settingsPending.pauseOnStartup ? BST_CHECKED : BST_UNCHECKED, 0);
     }
     ApplyEditMargins();
 
-    g_updatingUi = prev;
+    App().updatingUi = prev;
 }
 
 static void PickColorForControl(HWND hwnd, bool background) {
-    COLORREF current = background ? g_settingsPending.bgColor : g_settingsPending.fontColor;
+    COLORREF current = background ? App().settingsPending.bgColor : App().settingsPending.fontColor;
     CHOOSECOLORW cc = {};
     static COLORREF customColors[16] = {};
     cc.lStructSize = sizeof(cc);
@@ -1225,8 +1208,8 @@ static void PickColorForControl(HWND hwnd, bool background) {
     if (!ChooseColorW(&cc)) return;
 
     HWND swatch = background ? g_ui.bgSwatch : g_ui.fgSwatch;
-    if (background) g_settingsPending.bgColor = cc.rgbResult;
-    else g_settingsPending.fontColor = cc.rgbResult;
+    if (background) App().settingsPending.bgColor = cc.rgbResult;
+    else App().settingsPending.fontColor = cc.rgbResult;
     if (swatch) {
         SetWindowLongPtrW(swatch, GWLP_USERDATA, (LONG_PTR)cc.rgbResult);
         InvalidateRect(swatch, nullptr, FALSE);
@@ -1244,11 +1227,11 @@ static int ReadIntControl(HWND hwnd, int editId, int spinId, int minV, int maxV,
     if (buf[0] == 0) {
         if (!normalize) return fallback;
         int v = ClampInt(fallback, minV, maxV);
-        bool prev = g_updatingUi;
-        g_updatingUi = true;
+        bool prev = App().updatingUi;
+        App().updatingUi = true;
         SetDlgItemInt(hwnd, editId, v, FALSE);
         if (spinId) SendDlgItemMessageW(hwnd, spinId, UDM_SETPOS32, 0, v);
-        g_updatingUi = prev;
+        App().updatingUi = prev;
         return v;
     }
     wchar_t* end = nullptr;
@@ -1259,43 +1242,43 @@ static int ReadIntControl(HWND hwnd, int editId, int spinId, int minV, int maxV,
     else v = (int)parsed;
 
     if (normalize) {
-        bool prev = g_updatingUi;
-        g_updatingUi = true;
+        bool prev = App().updatingUi;
+        App().updatingUi = true;
         SetDlgItemInt(hwnd, editId, v, FALSE);
         if (spinId) SendDlgItemMessageW(hwnd, spinId, UDM_SETPOS32, 0, v);
-        g_updatingUi = prev;
+        App().updatingUi = prev;
     }
     return v;
 }
 
 static void ReadControlsIntoPending(HWND hwnd, bool normalize) {
-    g_settingsPending.autoDisplayMs = ReadIntControl(hwnd, IDC_SHOWTIME_EDIT, IDC_SHOWTIME_SPIN, SHOWTIME_MIN, SHOWTIME_MAX, g_settingsPending.autoDisplayMs, normalize);
-    g_settingsPending.hotkeyDisplayMs = ReadIntControl(hwnd, IDC_HOTKEY_EDIT, IDC_HOTKEY_SPIN, HOTKEYTIME_MIN, HOTKEYTIME_MAX, g_settingsPending.hotkeyDisplayMs, normalize);
-    g_settingsPending.pollIntervalMs = ReadIntControl(hwnd, IDC_POLL_EDIT, IDC_POLL_SPIN, POLL_MIN, POLL_MAX, g_settingsPending.pollIntervalMs, normalize);
-    g_settingsPending.fontSize = ReadIntControl(hwnd, IDC_FONTSIZE_EDIT, IDC_FONTSIZE_SPIN, FONTSIZE_MIN, FONTSIZE_MAX, g_settingsPending.fontSize, normalize);
+    App().settingsPending.autoDisplayMs = ReadIntControl(hwnd, IDC_SHOWTIME_EDIT, IDC_SHOWTIME_SPIN, SHOWTIME_MIN, SHOWTIME_MAX, App().settingsPending.autoDisplayMs, normalize);
+    App().settingsPending.hotkeyDisplayMs = ReadIntControl(hwnd, IDC_HOTKEY_EDIT, IDC_HOTKEY_SPIN, HOTKEYTIME_MIN, HOTKEYTIME_MAX, App().settingsPending.hotkeyDisplayMs, normalize);
+    App().settingsPending.pollIntervalMs = ReadIntControl(hwnd, IDC_POLL_EDIT, IDC_POLL_SPIN, POLL_MIN, POLL_MAX, App().settingsPending.pollIntervalMs, normalize);
+    App().settingsPending.fontSize = ReadIntControl(hwnd, IDC_FONTSIZE_EDIT, IDC_FONTSIZE_SPIN, FONTSIZE_MIN, FONTSIZE_MAX, App().settingsPending.fontSize, normalize);
     if (g_ui.opacitySlider) {
-        g_settingsPending.opacity = ClampInt((int)GetWindowLongPtrW(g_ui.opacitySlider, GWLP_USERDATA), OPACITY_MIN, OPACITY_MAX);
+        App().settingsPending.opacity = ClampInt((int)GetWindowLongPtrW(g_ui.opacitySlider, GWLP_USERDATA), OPACITY_MIN, OPACITY_MAX);
     }
     if (g_ui.picker) {
-        g_settingsPending.location = ClampInt((int)GetWindowLongPtrW(g_ui.picker, GWLP_USERDATA), 0, LOCATION_COUNT - 1);
+        App().settingsPending.location = ClampInt((int)GetWindowLongPtrW(g_ui.picker, GWLP_USERDATA), 0, LOCATION_COUNT - 1);
     }
     if (g_ui.pauseChk) {
-        g_settingsPending.pauseOnStartup = (SendMessageW(g_ui.pauseChk, BM_GETCHECK, 0, 0) == BST_CHECKED);
+        App().settingsPending.pauseOnStartup = (SendMessageW(g_ui.pauseChk, BM_GETCHECK, 0, 0) == BST_CHECKED);
     }
 }
 
 static void CommitSettings(HWND hwnd, bool close) {
     ReadControlsIntoPending(hwnd, true);
-    g_settings = g_settingsPending;
-    SaveSettings(g_settings);
-    g_settingsBackup = g_settings;
+    App().settings = App().settingsPending;
+    SaveSettings(App().settings);
+    App().settingsBackup = App().settings;
     ApplyPendingPreview();
     if (close) {
-        g_settingsOpen = false;
+        App().settingsOpen = false;
         HidePreviewOSD();
-        g_lastForeground = nullptr;
-        g_lastHKL = nullptr;
-        g_hSettings = nullptr;
+        App().lastForeground = nullptr;
+        App().lastHKL = nullptr;
+        App().hSettings = nullptr;
         DestroyWindow(hwnd);
         g_ui = SettingsUi();
     }
@@ -1303,22 +1286,22 @@ static void CommitSettings(HWND hwnd, bool close) {
 
 static void CloseSettingsWindow(HWND hwnd, bool revert) {
     if (revert) {
-        g_settings = g_settingsBackup;
-        g_settingsPending = g_settings;
+        App().settings = App().settingsBackup;
+        App().settingsPending = App().settings;
     }
-    g_settingsOpen = false;
+    App().settingsOpen = false;
     HidePreviewOSD();
     if (revert) ApplySettingsToOSD();
-    g_lastForeground = nullptr;
-    g_lastHKL = nullptr;
-    g_hSettings = nullptr;
+    App().lastForeground = nullptr;
+    App().lastHKL = nullptr;
+    App().hSettings = nullptr;
     if (hwnd) DestroyWindow(hwnd);
     g_ui = SettingsUi();
 }
 
 static void ResetSettingsToDefaults(HWND hwnd) {
-    g_settingsPending = Settings();
-    g_settingsPending.opacity = ClampInt(g_settingsPending.opacity, OPACITY_MIN, OPACITY_MAX);
+    App().settingsPending = Settings();
+    App().settingsPending.opacity = ClampInt(App().settingsPending.opacity, OPACITY_MIN, OPACITY_MAX);
     LoadSettingsIntoControls(hwnd);
     ApplyPendingPreview();
 }
@@ -1327,7 +1310,7 @@ static void ResetSettingsToDefaults(HWND hwnd) {
 static LRESULT CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
     case WM_CREATE: {
-        g_hSettings = hwnd;
+        App().hSettings = hwnd;
         INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_UPDOWN_CLASS | ICC_STANDARD_CLASSES };
         InitCommonControlsEx(&icc);
         if (!g_brushCard) g_brushCard = CreateSolidBrush(CLR_CARD_BG);
@@ -1437,24 +1420,24 @@ static LRESULT CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
     case WM_HSCROLL: {
         if ((HWND)lParam == g_ui.opacitySlider) {
             int pos = ClampInt((int)GetWindowLongPtrW((HWND)lParam, GWLP_USERDATA), OPACITY_MIN, OPACITY_MAX);
-            g_settingsPending.opacity = pos;
-            bool prev = g_updatingUi;
-            g_updatingUi = true;
+            App().settingsPending.opacity = pos;
+            bool prev = App().updatingUi;
+            App().updatingUi = true;
             SetDlgItemInt(hwnd, IDC_OPACITY_EDIT, pos, FALSE);
-            g_updatingUi = prev;
+            App().updatingUi = prev;
             ApplyPendingPreview();
         }
         return 0;
     }
     case WM_APP_PICKER_CHANGED: {
         if ((int)wParam == IDC_POSITION_PICKER && g_ui.picker) {
-            g_settingsPending.location = ClampInt((int)GetWindowLongPtrW(g_ui.picker, GWLP_USERDATA), 0, LOCATION_COUNT - 1);
+            App().settingsPending.location = ClampInt((int)GetWindowLongPtrW(g_ui.picker, GWLP_USERDATA), 0, LOCATION_COUNT - 1);
             ApplyPendingPreview();
         }
         return 0;
     }
     case WM_APP_REFRESH_CONTROLS: {
-        if (g_updatingUi) return 0;
+        if (App().updatingUi) return 0;
         ReadControlsIntoPending(hwnd, false);
         ApplyPendingPreview();
         return 0;
@@ -1467,7 +1450,7 @@ static LRESULT CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
         return 0;
     }
     case WM_COMMAND: {
-        if (g_updatingUi) return 0;
+        if (App().updatingUi) return 0;
         int id = LOWORD(wParam);
         int code = HIWORD(wParam);
         switch (id) {
@@ -1506,15 +1489,15 @@ static LRESULT CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                     SetWindowLongPtrW(g_ui.opacitySlider, GWLP_USERDATA, v);
                     InvalidateRect(g_ui.opacitySlider, nullptr, FALSE);
                 }
-                g_settingsPending.opacity = v;
+                App().settingsPending.opacity = v;
                 ApplyPendingPreview();
             } else if (code == EN_KILLFOCUS) {
                 int v = ClampInt((int)GetWindowLongPtrW(g_ui.opacitySlider, GWLP_USERDATA), OPACITY_MIN, OPACITY_MAX);
-                g_settingsPending.opacity = v;
-                bool prev = g_updatingUi;
-                g_updatingUi = true;
+                App().settingsPending.opacity = v;
+                bool prev = App().updatingUi;
+                App().updatingUi = true;
                 SetDlgItemInt(hwnd, IDC_OPACITY_EDIT, v, FALSE);
-                g_updatingUi = prev;
+                App().updatingUi = prev;
                 ApplyPendingPreview();
             }
             return 0;
@@ -1528,7 +1511,7 @@ static LRESULT CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             return 0;
         case IDC_PAUSE_CHK:
             if (code == BN_CLICKED) {
-                g_settingsPending.pauseOnStartup = (SendMessageW(g_ui.pauseChk, BM_GETCHECK, 0, 0) == BST_CHECKED);
+                App().settingsPending.pauseOnStartup = (SendMessageW(g_ui.pauseChk, BM_GETCHECK, 0, 0) == BST_CHECKED);
             }
             return 0;
         case IDC_APPLY_BTN:
@@ -1551,9 +1534,9 @@ static LRESULT CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
         CloseSettingsWindow(hwnd, true);
         return 0;
     case WM_DESTROY:
-        g_hSettings = nullptr;
-        g_settingsOpen = false;
-        if (g_hOSD) ShowWindow(g_hOSD, SW_HIDE);
+        App().hSettings = nullptr;
+        App().settingsOpen = false;
+        if (App().hOSD) ShowWindow(App().hOSD, SW_HIDE);
         return 0;
     default:
         return DefWindowProcW(hwnd, msg, wParam, lParam);
@@ -1561,10 +1544,10 @@ static LRESULT CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
 }
 
 static void OpenSettings() {
-    if (g_hSettings) {
-        if (IsIconic(g_hSettings)) ShowWindow(g_hSettings, SW_RESTORE);
-        ShowWindow(g_hSettings, SW_SHOW);
-        SetForegroundWindow(g_hSettings);
+    if (App().hSettings) {
+        if (IsIconic(App().hSettings)) ShowWindow(App().hSettings, SW_RESTORE);
+        ShowWindow(App().hSettings, SW_SHOW);
+        SetForegroundWindow(App().hSettings);
         return;
     }
 
@@ -1594,13 +1577,13 @@ static void OpenSettings() {
     if (x < mi.rcWork.left) x = mi.rcWork.left;
     if (y < mi.rcWork.top) y = mi.rcWork.top;
 
-    g_settingsBackup = g_settings;
-    g_settingsPending = g_settings;
-    g_settingsOpen = true;
+    App().settingsBackup = App().settings;
+    App().settingsPending = App().settings;
+    App().settingsOpen = true;
     HWND hwnd = CreateWindowExW(SETTINGS_WINDOW_EXSTYLE, SETTINGS_CLASS, L"LanguageOSD Settings",
-        SETTINGS_WINDOW_STYLE, x, y, ww, wh, nullptr, nullptr, g_hInst, nullptr);
+        SETTINGS_WINDOW_STYLE, x, y, ww, wh, nullptr, nullptr, App().hInst, nullptr);
     if (!hwnd) {
-        g_settingsOpen = false;
+        App().settingsOpen = false;
         return;
     }
     ShowWindow(hwnd, SW_SHOW);
@@ -1612,8 +1595,8 @@ static void OpenSettings() {
 // ---- Tray ----
 static HICON LoadAppIcon(int cx, int cy) {
     HICON h = nullptr;
-    if (SUCCEEDED(LoadIconWithScaleDown(g_hInst, MAKEINTRESOURCEW(IDI_APP_ICON), cx, cy, &h)) && h) return h;
-    return (HICON)LoadImageW(g_hInst, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR);
+    if (SUCCEEDED(LoadIconWithScaleDown(App().hInst, MAKEINTRESOURCEW(IDI_APP_ICON), cx, cy, &h)) && h) return h;
+    return (HICON)LoadImageW(App().hInst, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR);
 }
 
 static bool IsDurationPreset(int ms) {
@@ -1638,18 +1621,18 @@ static void CreateTrayMenu(HWND hwnd) {
         wchar_t label[32];
         swprintf_s(label, L"%d seconds", ms / 1000);
         UINT flags = MF_STRING;
-        if (g_settings.autoDisplayMs == ms) flags |= MF_CHECKED;
+        if (App().settings.autoDisplayMs == ms) flags |= MF_CHECKED;
         AppendMenuW(hDur, flags, IDM_DURATION_BASE + i, label);
     }
-    if (!IsDurationPreset(g_settings.autoDisplayMs)) {
+    if (!IsDurationPreset(App().settings.autoDisplayMs)) {
         wchar_t custom[64];
-        swprintf_s(custom, L"Custom: %d ms", g_settings.autoDisplayMs);
+        swprintf_s(custom, L"Custom: %d ms", App().settings.autoDisplayMs);
         AppendMenuW(hDur, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(hDur, MF_STRING | MF_GRAYED, 0, custom);
     }
     AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hDur, L"Show duration");
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(hMenu, MF_STRING, IDM_PAUSE, g_paused ? L"Resume detection" : L"Pause detection");
+    AppendMenuW(hMenu, MF_STRING, IDM_PAUSE, App().paused ? L"Resume detection" : L"Pause detection");
     AppendMenuW(hMenu, MF_STRING, IDM_SETTINGS, L"Settings\u2026");
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hMenu, MF_STRING, IDM_EXIT, L"Exit");
@@ -1663,28 +1646,28 @@ static void CreateTrayMenu(HWND hwnd) {
 }
 
 static bool AddTrayIcon() {
-    if (!g_hTray || !g_hTrayIcon) return false;
-    g_nid.cbSize = sizeof(g_nid);
-    g_nid.hWnd = g_hTray;
-    g_nid.uID = 1;
-    g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
-    g_nid.uCallbackMessage = WM_TRAYICON;
-    g_nid.hIcon = g_hTrayIcon;
-    lstrcpynW(g_nid.szTip, L"LanguageOSD - keyboard language overlay",
-        (int)(sizeof(g_nid.szTip) / sizeof(g_nid.szTip[0])));
-    return Shell_NotifyIconW(NIM_ADD, &g_nid) != FALSE;
+    if (!App().hTray || !App().hTrayIcon) return false;
+    App().nid.cbSize = sizeof(App().nid);
+    App().nid.hWnd = App().hTray;
+    App().nid.uID = 1;
+    App().nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    App().nid.uCallbackMessage = WM_TRAYICON;
+    App().nid.hIcon = App().hTrayIcon;
+    lstrcpynW(App().nid.szTip, L"LanguageOSD - keyboard language overlay",
+        (int)(sizeof(App().nid.szTip) / sizeof(App().nid.szTip[0])));
+    return Shell_NotifyIconW(NIM_ADD, &App().nid) != FALSE;
 }
 
 static LRESULT CALLBACK TrayProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    if (g_msgTaskbarCreated != 0 && msg == g_msgTaskbarCreated) {
-        Shell_NotifyIconW(NIM_DELETE, &g_nid);
+    if (App().msgTaskbarCreated != 0 && msg == App().msgTaskbarCreated) {
+        Shell_NotifyIconW(NIM_DELETE, &App().nid);
         AddTrayIcon();
         return 0;
     }
     switch (msg) {
     case WM_TIMER:
         if (wParam == TIMER_POLL) {
-            if (!g_paused && !g_settingsOpen) PollForChanges();
+            if (!App().paused && !App().settingsOpen) PollForChanges();
         } else if (wParam == TIMER_HIDE) {
             KillTimer(hwnd, TIMER_HIDE);
             StartFade();
@@ -1702,7 +1685,7 @@ static LRESULT CALLBACK TrayProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
     case WM_COMMAND: {
         int id = LOWORD(wParam);
         if (id == IDM_PAUSE) {
-            g_paused = !g_paused;
+            App().paused = !App().paused;
         } else if (id == IDM_SETTINGS) {
             OpenSettings();
         } else if (id == IDM_EXIT) {
@@ -1710,23 +1693,23 @@ static LRESULT CALLBACK TrayProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         } else if (id == IDM_SHOW_NOW) {
             ShowCurrentLanguageOSD();
         } else if (id >= IDM_DURATION_BASE && id < IDM_DURATION_BASE + DURATION_PRESET_COUNT) {
-            g_settings.autoDisplayMs = DURATION_PRESETS_MS[id - IDM_DURATION_BASE];
-            SaveSettings(g_settings);
-            if (g_hSettings) {
-                g_settingsPending.autoDisplayMs = g_settings.autoDisplayMs;
-                g_settingsBackup.autoDisplayMs = g_settings.autoDisplayMs;
-                if (!g_updatingUi) {
-                    g_updatingUi = true;
-                    SetDlgItemInt(g_hSettings, IDC_SHOWTIME_EDIT, g_settings.autoDisplayMs, FALSE);
-                    SendDlgItemMessageW(g_hSettings, IDC_SHOWTIME_SPIN, UDM_SETPOS32, 0, g_settings.autoDisplayMs);
-                    g_updatingUi = false;
+            App().settings.autoDisplayMs = DURATION_PRESETS_MS[id - IDM_DURATION_BASE];
+            SaveSettings(App().settings);
+            if (App().hSettings) {
+                App().settingsPending.autoDisplayMs = App().settings.autoDisplayMs;
+                App().settingsBackup.autoDisplayMs = App().settings.autoDisplayMs;
+                if (!App().updatingUi) {
+                    App().updatingUi = true;
+                    SetDlgItemInt(App().hSettings, IDC_SHOWTIME_EDIT, App().settings.autoDisplayMs, FALSE);
+                    SendDlgItemMessageW(App().hSettings, IDC_SHOWTIME_SPIN, UDM_SETPOS32, 0, App().settings.autoDisplayMs);
+                    App().updatingUi = false;
                 }
             }
         }
         return 0;
     }
     case WM_DESTROY:
-        if (g_hotkeyRegistered) { UnregisterHotKey(hwnd, HOTKEY_ID); g_hotkeyRegistered = false; }
+        if (App().hotkeyRegistered) { UnregisterHotKey(hwnd, HOTKEY_ID); App().hotkeyRegistered = false; }
         PostQuitMessage(0);
         return 0;
     default:
@@ -1736,15 +1719,15 @@ static LRESULT CALLBACK TrayProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
 
 // ---- Entry point ----
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
-    g_hInst = hInst;
-    g_msgTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
+    App().hInst = hInst;
+    App().msgTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
     GdiplusStartupInput gsi;
     GdiplusStartup(&g_gdiplusToken, &gsi, nullptr);
 
-    LoadSettings(g_settings);
-    g_paused = g_settings.pauseOnStartup;
+    LoadSettings(App().settings);
+    App().paused = App().settings.pauseOnStartup;
 
     HANDLE mutex = CreateMutexW(nullptr, TRUE, L"LanguageOSD_SingleInstance_Mutex");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
@@ -1754,8 +1737,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     }
 
     g_brushCard = CreateSolidBrush(CLR_CARD_BG);
-    g_hIconLarge = LoadAppIcon(GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON));
-    g_hIconSmall = LoadAppIcon(GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
+    App().hIconLarge = LoadAppIcon(GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON));
+    App().hIconSmall = LoadAppIcon(GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
 
     WNDCLASSW wc = {};
     wc.lpfnWndProc = OSDProc;
@@ -1769,7 +1752,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     twc.hInstance = hInst;
     twc.lpszClassName = TRAY_CLASS;
     twc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-    twc.hIcon = g_hIconLarge;
+    twc.hIcon = App().hIconLarge;
     RegisterClassW(&twc);
 
     WNDCLASSEXW swc = {};
@@ -1779,56 +1762,56 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     swc.hInstance = hInst;
     swc.lpszClassName = SETTINGS_CLASS;
     swc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-    swc.hIcon = g_hIconLarge;
-    swc.hIconSm = g_hIconSmall;
+    swc.hIcon = App().hIconLarge;
+    swc.hIconSm = App().hIconSmall;
     RegisterClassExW(&swc);
 
     RegisterUiClasses();
 
-    g_hOSD = CreateWindowExW(
+    App().hOSD = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
         OSD_CLASS, L"", WS_POPUP,
         0, 0, OSD_WIDTH, OSD_HEIGHT, nullptr, nullptr, hInst, nullptr);
-    if (!g_hOSD) { CloseHandle(mutex); GdiplusShutdown(g_gdiplusToken); return 1; }
+    if (!App().hOSD) { CloseHandle(mutex); GdiplusShutdown(g_gdiplusToken); return 1; }
     ApplyOSDRegion();
     RecreateOSDFont();
 
-    g_hTray = CreateWindowExW(
+    App().hTray = CreateWindowExW(
         WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         TRAY_CLASS, L"", WS_POPUP,
         0, 0, 0, 0, nullptr, nullptr, hInst, nullptr);
-    if (!g_hTray) { DestroyWindow(g_hOSD); CloseHandle(mutex); GdiplusShutdown(g_gdiplusToken); return 1; }
+    if (!App().hTray) { DestroyWindow(App().hOSD); CloseHandle(mutex); GdiplusShutdown(g_gdiplusToken); return 1; }
 
-    g_hTrayIcon = LoadAppIcon(GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
+    App().hTrayIcon = LoadAppIcon(GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
     AddTrayIcon();
 
-    g_hotkeyRegistered = RegisterHotKey(g_hTray, HOTKEY_ID,
+    App().hotkeyRegistered = RegisterHotKey(App().hTray, HOTKEY_ID,
         MOD_CONTROL | MOD_ALT, 0x4F) != FALSE;
 
-    SetTimer(g_hTray, TIMER_POLL, (UINT)ClampInt(g_settings.pollIntervalMs, POLL_MIN, POLL_MAX), nullptr);
+    SetTimer(App().hTray, TIMER_POLL, (UINT)ClampInt(App().settings.pollIntervalMs, POLL_MIN, POLL_MAX), nullptr);
 
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-        if (g_hSettings && IsDialogMessageW(g_hSettings, &msg)) continue;
+        if (App().hSettings && IsDialogMessageW(App().hSettings, &msg)) continue;
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
 
-    if (g_hotkeyRegistered) UnregisterHotKey(g_hTray, HOTKEY_ID);
-    if (g_hTray) {
-        KillTimer(g_hTray, TIMER_POLL);
-        KillTimer(g_hTray, TIMER_HIDE);
-        KillTimer(g_hTray, TIMER_FADE);
+    if (App().hotkeyRegistered) UnregisterHotKey(App().hTray, HOTKEY_ID);
+    if (App().hTray) {
+        KillTimer(App().hTray, TIMER_POLL);
+        KillTimer(App().hTray, TIMER_HIDE);
+        KillTimer(App().hTray, TIMER_FADE);
     }
-    if (g_hSettings) {
-        HWND hs = g_hSettings;
-        g_hSettings = nullptr;
-        g_settingsOpen = false;
+    if (App().hSettings) {
+        HWND hs = App().hSettings;
+        App().hSettings = nullptr;
+        App().settingsOpen = false;
         DestroyWindow(hs);
     }
-    if (g_hTrayIcon) { Shell_NotifyIconW(NIM_DELETE, &g_nid); DestroyIcon(g_hTrayIcon); g_hTrayIcon = nullptr; }
-    if (g_hOSD) { DestroyWindow(g_hOSD); g_hOSD = nullptr; }
-    if (g_hTray) { DestroyWindow(g_hTray); g_hTray = nullptr; }
+    if (App().hTrayIcon) { Shell_NotifyIconW(NIM_DELETE, &App().nid); DestroyIcon(App().hTrayIcon); App().hTrayIcon = nullptr; }
+    if (App().hOSD) { DestroyWindow(App().hOSD); App().hOSD = nullptr; }
+    if (App().hTray) { DestroyWindow(App().hTray); App().hTray = nullptr; }
     if (g_osdFont) { DeleteObject(g_osdFont); g_osdFont = nullptr; }
     if (g_uiFontNormal) { DeleteObject(g_uiFontNormal); g_uiFontNormal = nullptr; }
     if (g_uiFontSemibold) { DeleteObject(g_uiFontSemibold); g_uiFontSemibold = nullptr; }
@@ -1837,8 +1820,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     if (g_uiFontSection) { DeleteObject(g_uiFontSection); g_uiFontSection = nullptr; }
     if (g_uiFontName) { DeleteObject(g_uiFontName); g_uiFontName = nullptr; }
     if (g_brushCard) { DeleteObject(g_brushCard); g_brushCard = nullptr; }
-    if (g_hIconLarge) { DestroyIcon(g_hIconLarge); g_hIconLarge = nullptr; }
-    if (g_hIconSmall) { DestroyIcon(g_hIconSmall); g_hIconSmall = nullptr; }
+    if (App().hIconLarge) { DestroyIcon(App().hIconLarge); App().hIconLarge = nullptr; }
+    if (App().hIconSmall) { DestroyIcon(App().hIconSmall); App().hIconSmall = nullptr; }
     CloseHandle(mutex);
     GdiplusShutdown(g_gdiplusToken);
     return 0;

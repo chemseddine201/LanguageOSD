@@ -6,6 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 add_executable(LanguageOSD WIN32
     src/main.cpp
+    src/app/app_state.cpp
     src/app/language.cpp
     src/app/settings_store.cpp
     res/app.rc
