@@ -49,7 +49,7 @@ Or manually:
 
 ```bat
 call "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\Common7\Tools\VsDevCmd.bat"
-cmake -G "Visual Studio 18 2026" -A x64 -B build ..
+cmake -G "Visual Studio 18 2026" -A x64 -B build .
 msbuild "D:\win-lang-switch\LanguageOSD\build\LanguageOSD.slnx" /p:Configuration=Release /m
 ```
 
@@ -80,6 +80,16 @@ Release\LanguageOSD.exe
 - In the settings panel, changes preview live on the overlay; use `Apply` to keep the panel open, `OK` to save and close, or `Cancel` to discard.
 - Settings are saved under `HKCU\Software\LanguageOSD`.
 
+## Tests
+
+The UI characterization script exercises startup, hotkey, live preview, all
+settings controls, registry persistence, tray commands, and Explorer restart
+handling against the built executable:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tests\characterization.ps1
+```
+
 ## Project Structure
 
 ```
@@ -92,8 +102,28 @@ repository root/
     ├── res/
     │   ├── app.rc
     │   └── app.ico
-    └── src/
-        └── main.cpp
+    ├── src/
+    │   ├── main.cpp                  # wWinMain, window classes, lifecycle
+    │   ├── app/                      # state, settings persistence, language helpers
+    │   │   ├── app_constants.hpp
+    │   │   ├── app_state.cpp / .hpp
+    │   │   ├── language.cpp / .hpp
+    │   │   ├── platform.hpp
+    │   │   ├── settings_store.cpp / .hpp
+    │   │   ├── settings_types.hpp
+    │   │   └── util.hpp
+    │   ├── osd/                      # overlay rendering, fade, preview, detection
+    │   │   └── osd.cpp / .hpp
+    │   ├── tray/                     # tray icon, menu, timers
+    │   │   └── tray.cpp / .hpp
+    │   └── ui/                       # settings panel, custom controls, theme
+    │       ├── custom_controls.cpp / .hpp
+    │       ├── settings_window.cpp / .hpp
+    │       ├── ui_draw.cpp / .hpp
+    │       ├── ui_metrics.cpp / .hpp
+    │       └── ui_theme.cpp / .hpp
+    └── tests/
+        └── characterization.ps1
 ```
 
 ## License

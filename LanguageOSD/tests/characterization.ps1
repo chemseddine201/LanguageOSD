@@ -73,7 +73,9 @@ public class W {
 }
 '@
 
-$exe = Join-Path (Split-Path $PSScriptRoot -Parent) 'LanguageOSD\Release\LanguageOSD.exe'
+$projectDir = Split-Path $PSScriptRoot -Parent
+$exe = Join-Path $projectDir 'Release\LanguageOSD.exe'
+if (-not (Test-Path $exe)) { $exe = Join-Path $projectDir 'build\Release\LanguageOSD.exe' }
 if (-not (Test-Path $exe)) { $exe = Join-Path (Split-Path $PSScriptRoot -Parent) 'LanguageOSD\build\Release\LanguageOSD.exe' }
 $temp = Join-Path $env:TEMP 'LanguageOSD-char-test'
 New-Item -ItemType Directory -Force -Path $temp | Out-Null
