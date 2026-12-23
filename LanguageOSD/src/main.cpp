@@ -25,6 +25,7 @@
 #include "app/language.hpp"
 #include "app/app_state.hpp"
 #include "osd/osd.hpp"
+#include "ui/ui_metrics.hpp"
 
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
@@ -75,40 +76,6 @@ static void AddRoundRect(GraphicsPath& path, const RectF& r, float radius) {
     path.CloseFigure();
 }
 
-static RECT MakeRect(int l, int t, int r, int b) {
-    RECT rc = { l, t, r, b };
-    return rc;
-}
-
-struct UiMetrics {
-    int dpi;
-    float scale;
-    int marginX, marginTop, marginBottom;
-    int headerH, previewW, previewH;
-    int cardPadX, cardPadY, cardTitleH, titleGap, cardGap, footerGap;
-    int rowH, rowGap, chkH;
-    int editW, spinW, unitW, unitGap;
-    int btnW, btnH, resetW;
-    int pickerW, pickerH;
-    int swatchW, hexW, chooseW;
-    int minClientW, minClientH;
-
-    RECT rcHeader, rcPreview;
-    RECT rcDisplay;
-    RECT rcShowEdit, rcShowSpin, rcShowUnit;
-    RECT rcHotkeyEdit, rcHotkeySpin, rcHotkeyUnit;
-    RECT rcPollEdit, rcPollSpin, rcPollUnit;
-    RECT rcPause;
-    RECT rcPosition, rcPicker, rcPositionText;
-    RECT rcAppearance;
-    RECT rcOpacitySlider, rcOpacityEdit, rcOpacityUnit;
-    RECT rcFontEdit, rcFontSpin, rcFontUnit;
-    RECT rcBgSwatch, rcBgText, rcBgBtn;
-    RECT rcFgSwatch, rcFgText, rcFgBtn;
-    RECT rcReset, rcCancel, rcApply, rcOk;
-};
-static UiMetrics g_m = {};
-
 struct SettingsUi {
     HWND lblShow = nullptr, showEdit = nullptr, showSpin = nullptr, showUnit = nullptr;
     HWND lblHotkey = nullptr, hotkeyEdit = nullptr, hotkeySpin = nullptr, hotkeyUnit = nullptr;
@@ -122,122 +89,6 @@ struct SettingsUi {
     HWND resetBtn = nullptr, cancelBtn = nullptr, applyBtn = nullptr, okBtn = nullptr;
 };
 static SettingsUi g_ui;
-
-static void ComputeMetricsInto(UiMetrics& m, int clientW, int clientH, int dpi) {
-    m = UiMetrics{};
-    float s = dpi / 96.0f;
-    auto S = [s](float v) { return (int)lroundf(v * s); };
-    m.dpi = dpi;
-    m.scale = s;
-    m.marginX = S(20);
-    m.marginTop = S(18);
-    m.marginBottom = S(16);
-    m.headerH = S(40);
-    m.previewW = S(168);
-    m.previewH = S(40);
-    m.cardPadX = S(16);
-    m.cardPadY = S(12);
-    m.cardTitleH = S(16);
-    m.titleGap = S(6);
-    m.cardGap = S(10);
-    m.footerGap = S(14);
-    m.rowH = S(26);
-    m.rowGap = S(8);
-    m.chkH = S(22);
-    m.editW = S(92);
-    m.spinW = S(18);
-    m.unitW = S(20);
-    m.unitGap = S(4);
-    m.btnW = S(84);
-    m.btnH = S(30);
-    m.resetW = S(128);
-    m.pickerW = S(168);
-    m.pickerH = S(112);
-    m.swatchW = S(40);
-    m.hexW = S(62);
-    m.chooseW = S(76);
-    m.minClientW = S(520);
-
-    int left = m.marginX, right = clientW - m.marginX;
-    if (right < left + S(200)) right = left + S(200);
-    int innerL = left + m.cardPadX, innerR = right - m.cardPadX;
-
-    m.rcHeader = MakeRect(left, m.marginTop, right, m.marginTop + m.headerH);
-    m.rcPreview = MakeRect(right - m.previewW, m.marginTop, right, m.marginTop + m.previewH);
-
-    int y = m.marginTop + m.headerH + m.cardGap;
-    int titleBlock = m.cardPadY + m.cardTitleH + m.titleGap;
-
-    // ---- Display card ----
-    int displayH = titleBlock + 3 * m.rowH + 2 * m.rowGap + m.rowGap + m.chkH + m.cardPadY;
-    m.rcDisplay = MakeRect(left, y, right, y + displayH);
-    int cy = y + titleBlock;
-    auto placeNumericRow = [&](int rowY, RECT& rcEdit, RECT& rcSpin, RECT& rcUnit) {
-        rcUnit = MakeRect(innerR - m.unitW, rowY, innerR, rowY + m.rowH);
-        rcEdit = MakeRect(rcUnit.left - m.unitGap - m.editW, rowY, rcUnit.left - m.unitGap, rowY + m.rowH);
-        rcSpin = MakeRect(rcEdit.right - m.spinW - 1, rowY + 1, rcEdit.right - 1, rowY + m.rowH - 1);
-    };
-    placeNumericRow(cy, m.rcShowEdit, m.rcShowSpin, m.rcShowUnit);
-    placeNumericRow(cy + m.rowH + m.rowGap, m.rcHotkeyEdit, m.rcHotkeySpin, m.rcHotkeyUnit);
-    placeNumericRow(cy + 2 * (m.rowH + m.rowGap), m.rcPollEdit, m.rcPollSpin, m.rcPollUnit);
-    int chkY = cy + 3 * m.rowH + 2 * m.rowGap + m.rowGap;
-    m.rcPause = MakeRect(innerL, chkY, innerR, chkY + m.chkH);
-    y += displayH + m.cardGap;
-
-    // ---- Position card ----
-    int posH = titleBlock + m.pickerH + m.cardPadY;
-    m.rcPosition = MakeRect(left, y, right, y + posH);
-    int py = y + titleBlock;
-    m.rcPicker = MakeRect(innerL, py, innerL + m.pickerW, py + m.pickerH);
-    m.rcPositionText = MakeRect(m.rcPicker.right + S(18), py, innerR, py + m.pickerH);
-    y += posH + m.cardGap;
-
-    // ---- Appearance card ----
-    int appH = titleBlock + 4 * m.rowH + 3 * m.rowGap + m.cardPadY;
-    m.rcAppearance = MakeRect(left, y, right, y + appH);
-    int ay = y + titleBlock;
-
-    int row1 = ay;
-    m.rcOpacityUnit = MakeRect(innerR - m.unitW, row1, innerR, row1 + m.rowH);
-    m.rcOpacityEdit = MakeRect(m.rcOpacityUnit.left - m.unitGap - S(46), row1, m.rcOpacityUnit.left - m.unitGap, row1 + m.rowH);
-    m.rcOpacitySlider = MakeRect(m.rcOpacityEdit.left - S(8) - S(128), row1, m.rcOpacityEdit.left - S(8), row1 + m.rowH);
-
-    int row2 = row1 + m.rowH + m.rowGap;
-    placeNumericRow(row2, m.rcFontEdit, m.rcFontSpin, m.rcFontUnit);
-
-    auto placeColorRow = [&](int rowY, RECT& rcSw, RECT& rcHex, RECT& rcBtn) {
-        rcBtn = MakeRect(innerR - m.chooseW, rowY, innerR, rowY + m.rowH);
-        rcHex = MakeRect(rcBtn.left - S(8) - m.hexW, rowY, rcBtn.left - S(8), rowY + m.rowH);
-        rcSw = MakeRect(rcHex.left - S(8) - m.swatchW, rowY, rcHex.left - S(8), rowY + m.rowH);
-    };
-    int row3 = row2 + m.rowH + m.rowGap;
-    placeColorRow(row3, m.rcBgSwatch, m.rcBgText, m.rcBgBtn);
-    int row4 = row3 + m.rowH + m.rowGap;
-    placeColorRow(row4, m.rcFgSwatch, m.rcFgText, m.rcFgBtn);
-    y += appH;
-
-    // ---- Footer ----
-    m.minClientH = y + m.footerGap + m.btnH + m.marginBottom;
-    int effectiveH = clientH > m.minClientH ? clientH : m.minClientH;
-    int fy = effectiveH - m.marginBottom - m.btnH;
-    m.rcOk = MakeRect(right - m.btnW, fy, right, fy + m.btnH);
-    m.rcApply = MakeRect(m.rcOk.left - S(8) - m.btnW, fy, m.rcOk.left - S(8), fy + m.btnH);
-    m.rcCancel = MakeRect(m.rcApply.left - S(8) - m.btnW, fy, m.rcApply.left - S(8), fy + m.btnH);
-    m.rcReset = MakeRect(left, fy, left + m.resetW, fy + m.btnH);
-}
-
-static void ComputeMetricsFor(int clientW, int clientH, int dpi) {
-    ComputeMetricsInto(g_m, clientW, clientH, dpi);
-}
-
-static void ComputeMinClientSize(int dpi, int& outW, int& outH) {
-    float s = dpi / 96.0f;
-    int cw = (int)lroundf(520.0f * s);
-    UiMetrics m{};
-    ComputeMetricsInto(m, cw, 0, dpi);
-    outW = m.minClientW;
-    outH = m.minClientH;
-}
 
 // ---- UI fonts ----
 static HFONT CreatePointFont(int pointSize, int weight, int dpi) {
@@ -285,14 +136,14 @@ static LRESULT CALLBACK SwatchProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
         g.SetSmoothingMode(SmoothingModeAntiAlias);
         GraphicsPath path;
         RectF rf(1.0f, 1.0f, (REAL)(rc.right - 2), (REAL)(rc.bottom - 2));
-        AddRoundRect(path, rf, 5.0f * g_m.scale);
+        AddRoundRect(path, rf, 5.0f * Ui().scale);
         SolidBrush fill(Color(255, GetRValue(c), GetGValue(c), GetBValue(c)));
         g.FillPath(&fill, &path);
         bool focused = (GetFocus() == hwnd);
         float penW = focused ? 2.0f : 1.0f;
         RectF borderRect(penW * 0.5f, penW * 0.5f, (REAL)rc.right - penW, (REAL)rc.bottom - penW);
         GraphicsPath borderPath;
-        AddRoundRect(borderPath, borderRect, 5.0f * g_m.scale);
+        AddRoundRect(borderPath, borderRect, 5.0f * Ui().scale);
         Pen border(focused ? Color(255, 0x00, 0x67, 0xC0) : Color(255, 0xC4, 0xC4, 0xC4), penW);
         g.DrawPath(&border, &borderPath);
         EndPaint(hwnd, &ps);
@@ -330,7 +181,7 @@ static HWND g_sliderCapture = nullptr;
 static int SliderThumbRadius(HWND hwnd) {
     RECT rc;
     GetClientRect(hwnd, &rc);
-    int r = (int)lroundf(8.0f * g_m.scale);
+    int r = (int)lroundf(8.0f * Ui().scale);
     if (r * 2 > rc.bottom - 2) r = (rc.bottom - 2) / 2;
     if (r < 4) r = 4;
     return r;
@@ -373,7 +224,7 @@ static LRESULT CALLBACK SliderProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
         GetClientRect(hwnd, &rc);
         FillRect(hdc, &rc, g_brushCard);
         int w = rc.right, h = rc.bottom;
-        float s = g_m.scale;
+        float s = Ui().scale;
         int value = ClampInt((int)GetWindowLongPtrW(hwnd, GWLP_USERDATA), 0, 100);
         Graphics g(hdc);
         g.SetSmoothingMode(SmoothingModeAntiAlias);
@@ -460,8 +311,8 @@ static int g_pickerHover = -1;
 static void PickerGeometry(HWND hwnd, float& pad, float& gap, float& cw, float& ch) {
     RECT rc;
     GetClientRect(hwnd, &rc);
-    pad = 10.0f * g_m.scale;
-    gap = 6.0f * g_m.scale;
+    pad = 10.0f * Ui().scale;
+    gap = 6.0f * Ui().scale;
     cw = ((float)rc.right - 2.0f * pad - 2.0f * gap) / 3.0f;
     ch = ((float)rc.bottom - 2.0f * pad - 2.0f * gap) / 3.0f;
 }
@@ -496,7 +347,7 @@ static LRESULT CALLBACK PickerProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
         RECT rc;
         GetClientRect(hwnd, &rc);
         FillRect(hdc, &rc, g_brushCard);
-        float s = g_m.scale;
+        float s = Ui().scale;
         int selected = (int)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
         float pad, gap, cw, ch;
         PickerGeometry(hwnd, pad, gap, cw, ch);
@@ -637,8 +488,8 @@ static HWND MakeEdit(HWND parent, int id, bool withSpin) {
         0, 0, 10, 10, parent, (HMENU)(INT_PTR)id, App().hInst, nullptr);
     if (h) {
         SendMessageW(h, WM_SETFONT, (WPARAM)g_uiFontNormal, FALSE);
-        int leftMargin = (int)lroundf(6.0f * g_m.scale);
-        int rightMargin = withSpin ? g_m.spinW + (int)lroundf(4.0f * g_m.scale) : leftMargin;
+        int leftMargin = (int)lroundf(6.0f * Ui().scale);
+        int rightMargin = withSpin ? Ui().spinW + (int)lroundf(4.0f * Ui().scale) : leftMargin;
         SendMessageW(h, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(leftMargin, rightMargin));
     }
     return h;
@@ -672,8 +523,8 @@ static void PositionSettingsControls();
 
 // Keeps edit text clear of the up-down buttons (margins can be reset by the spinner).
 static void ApplyEditMargins() {
-    int left = (int)lroundf(6.0f * g_m.scale);
-    int spinRight = g_m.spinW + (int)lroundf(4.0f * g_m.scale);
+    int left = (int)lroundf(6.0f * Ui().scale);
+    int spinRight = Ui().spinW + (int)lroundf(4.0f * Ui().scale);
     auto set = [&](HWND h, bool withSpin) {
         if (h) SendMessageW(h, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN,
             MAKELPARAM(left, withSpin ? spinRight : left));
@@ -749,9 +600,9 @@ static void CreateSettingsControls(HWND hwnd) {
 
 static void PositionSettingsControls() {
     if (!App().hSettings) return;
-    float s = g_m.scale;
+    float s = Ui().scale;
     int gap = (int)lroundf(8.0f * s);
-    int innerL = g_m.marginX + g_m.cardPadX;
+    int innerL = Ui().marginX + Ui().cardPadX;
 
     auto put = [](HWND h, const RECT& rc) {
         if (h) SetWindowPos(h, nullptr, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
@@ -763,48 +614,48 @@ static void PositionSettingsControls() {
             SWP_NOZORDER | SWP_NOACTIVATE);
     };
 
-    putLabel(g_ui.lblShow, g_m.rcShowEdit);
-    put(g_ui.showEdit, g_m.rcShowEdit);
-    put(g_ui.showSpin, g_m.rcShowSpin);
-    put(g_ui.showUnit, g_m.rcShowUnit);
+    putLabel(g_ui.lblShow, Ui().rcShowEdit);
+    put(g_ui.showEdit, Ui().rcShowEdit);
+    put(g_ui.showSpin, Ui().rcShowSpin);
+    put(g_ui.showUnit, Ui().rcShowUnit);
 
-    putLabel(g_ui.lblHotkey, g_m.rcHotkeyEdit);
-    put(g_ui.hotkeyEdit, g_m.rcHotkeyEdit);
-    put(g_ui.hotkeySpin, g_m.rcHotkeySpin);
-    put(g_ui.hotkeyUnit, g_m.rcHotkeyUnit);
+    putLabel(g_ui.lblHotkey, Ui().rcHotkeyEdit);
+    put(g_ui.hotkeyEdit, Ui().rcHotkeyEdit);
+    put(g_ui.hotkeySpin, Ui().rcHotkeySpin);
+    put(g_ui.hotkeyUnit, Ui().rcHotkeyUnit);
 
-    putLabel(g_ui.lblPoll, g_m.rcPollEdit);
-    put(g_ui.pollEdit, g_m.rcPollEdit);
-    put(g_ui.pollSpin, g_m.rcPollSpin);
-    put(g_ui.pollUnit, g_m.rcPollUnit);
+    putLabel(g_ui.lblPoll, Ui().rcPollEdit);
+    put(g_ui.pollEdit, Ui().rcPollEdit);
+    put(g_ui.pollSpin, Ui().rcPollSpin);
+    put(g_ui.pollUnit, Ui().rcPollUnit);
 
-    put(g_ui.pauseChk, g_m.rcPause);
-    put(g_ui.picker, g_m.rcPicker);
+    put(g_ui.pauseChk, Ui().rcPause);
+    put(g_ui.picker, Ui().rcPicker);
 
-    putLabel(g_ui.lblOpacity, g_m.rcOpacitySlider);
-    put(g_ui.opacitySlider, g_m.rcOpacitySlider);
-    put(g_ui.opacityEdit, g_m.rcOpacityEdit);
-    put(g_ui.opacityUnit, g_m.rcOpacityUnit);
+    putLabel(g_ui.lblOpacity, Ui().rcOpacitySlider);
+    put(g_ui.opacitySlider, Ui().rcOpacitySlider);
+    put(g_ui.opacityEdit, Ui().rcOpacityEdit);
+    put(g_ui.opacityUnit, Ui().rcOpacityUnit);
 
-    putLabel(g_ui.lblFontSize, g_m.rcFontEdit);
-    put(g_ui.fontSizeEdit, g_m.rcFontEdit);
-    put(g_ui.fontSizeSpin, g_m.rcFontSpin);
-    put(g_ui.fontSizeUnit, g_m.rcFontUnit);
+    putLabel(g_ui.lblFontSize, Ui().rcFontEdit);
+    put(g_ui.fontSizeEdit, Ui().rcFontEdit);
+    put(g_ui.fontSizeSpin, Ui().rcFontSpin);
+    put(g_ui.fontSizeUnit, Ui().rcFontUnit);
 
-    putLabel(g_ui.lblBg, g_m.rcBgSwatch);
-    put(g_ui.bgSwatch, g_m.rcBgSwatch);
-    put(g_ui.bgText, g_m.rcBgText);
-    put(g_ui.bgBtn, g_m.rcBgBtn);
+    putLabel(g_ui.lblBg, Ui().rcBgSwatch);
+    put(g_ui.bgSwatch, Ui().rcBgSwatch);
+    put(g_ui.bgText, Ui().rcBgText);
+    put(g_ui.bgBtn, Ui().rcBgBtn);
 
-    putLabel(g_ui.lblFg, g_m.rcFgSwatch);
-    put(g_ui.fgSwatch, g_m.rcFgSwatch);
-    put(g_ui.fgText, g_m.rcFgText);
-    put(g_ui.fgBtn, g_m.rcFgBtn);
+    putLabel(g_ui.lblFg, Ui().rcFgSwatch);
+    put(g_ui.fgSwatch, Ui().rcFgSwatch);
+    put(g_ui.fgText, Ui().rcFgText);
+    put(g_ui.fgBtn, Ui().rcFgBtn);
 
-    put(g_ui.resetBtn, g_m.rcReset);
-    put(g_ui.cancelBtn, g_m.rcCancel);
-    put(g_ui.applyBtn, g_m.rcApply);
-    put(g_ui.okBtn, g_m.rcOk);
+    put(g_ui.resetBtn, Ui().rcReset);
+    put(g_ui.cancelBtn, Ui().rcCancel);
+    put(g_ui.applyBtn, Ui().rcApply);
+    put(g_ui.okBtn, Ui().rcOk);
     ApplyEditMargins();
 }
 
@@ -821,8 +672,8 @@ static void DrawCardShape(Graphics& g, const RECT& rc, float radius) {
 }
 
 static void DrawPreviewBox(Graphics& g) {
-    float s = g_m.scale;
-    RECT rc = g_m.rcPreview;
+    float s = Ui().scale;
+    RECT rc = Ui().rcPreview;
     RectF pr((REAL)rc.left, (REAL)rc.top, (REAL)(rc.right - rc.left), (REAL)(rc.bottom - rc.top));
     GraphicsPath path;
     AddRoundRect(path, pr, 8.0f * s);
@@ -857,13 +708,13 @@ static void PaintSettings(HDC hdc, HWND hwnd) {
     FillRect(hdc, &rc, bg);
     DeleteObject(bg);
 
-    float s = g_m.scale;
+    float s = Ui().scale;
     {
         Graphics g(hdc);
         g.SetSmoothingMode(SmoothingModeAntiAlias);
-        DrawCardShape(g, g_m.rcDisplay, 8.0f * s);
-        DrawCardShape(g, g_m.rcPosition, 8.0f * s);
-        DrawCardShape(g, g_m.rcAppearance, 8.0f * s);
+        DrawCardShape(g, Ui().rcDisplay, 8.0f * s);
+        DrawCardShape(g, Ui().rcPosition, 8.0f * s);
+        DrawCardShape(g, Ui().rcAppearance, 8.0f * s);
         DrawPreviewBox(g);
     }
 
@@ -873,30 +724,30 @@ static void PaintSettings(HDC hdc, HWND hwnd) {
     // Header
     HFONT oldFont = (HFONT)SelectObject(hdc, g_uiFontTitle);
     SetTextColor(hdc, CLR_TEXT);
-    RECT tr = MakeRect(g_m.marginX, g_m.marginTop, g_m.rcPreview.left - gap, g_m.marginTop + (int)lroundf(24.0f * s));
+    RECT tr = MakeRect(Ui().marginX, Ui().marginTop, Ui().rcPreview.left - gap, Ui().marginTop + (int)lroundf(24.0f * s));
     DrawTextW(hdc, L"LanguageOSD Settings", -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
     SelectObject(hdc, g_uiFontSubtitle);
     SetTextColor(hdc, CLR_TEXT_SECONDARY);
-    RECT sr = MakeRect(g_m.marginX, g_m.marginTop + (int)lroundf(23.0f * s),
-        g_m.rcPreview.left - gap, g_m.marginTop + (int)lroundf(40.0f * s));
+    RECT sr = MakeRect(Ui().marginX, Ui().marginTop + (int)lroundf(23.0f * s),
+        Ui().rcPreview.left - gap, Ui().marginTop + (int)lroundf(40.0f * s));
     DrawTextW(hdc, L"Keyboard language overlay", -1, &sr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
     // Card titles
     SelectObject(hdc, g_uiFontSection);
     SetTextColor(hdc, CLR_TEXT);
     auto cardTitle = [&](const RECT& card, const wchar_t* text) {
-        RECT r = MakeRect(card.left + g_m.cardPadX, card.top + g_m.cardPadY,
-            card.right - g_m.cardPadX, card.top + g_m.cardPadY + g_m.cardTitleH);
+        RECT r = MakeRect(card.left + Ui().cardPadX, card.top + Ui().cardPadY,
+            card.right - Ui().cardPadX, card.top + Ui().cardPadY + Ui().cardTitleH);
         DrawTextW(hdc, text, -1, &r, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     };
-    cardTitle(g_m.rcDisplay, L"Display");
-    cardTitle(g_m.rcPosition, L"Position");
-    cardTitle(g_m.rcAppearance, L"Appearance");
+    cardTitle(Ui().rcDisplay, L"Display");
+    cardTitle(Ui().rcPosition, L"Position");
+    cardTitle(Ui().rcAppearance, L"Appearance");
 
     // Selected position text
     int loc = ClampInt(App().settingsPending.location, 0, LOCATION_COUNT - 1);
-    RECT pr = g_m.rcPositionText;
+    RECT pr = Ui().rcPositionText;
     RECT cap = MakeRect(pr.left, pr.top, pr.right, pr.top + (int)lroundf(16.0f * s));
     SelectObject(hdc, g_uiFontSubtitle);
     SetTextColor(hdc, CLR_TEXT_SECONDARY);
@@ -928,9 +779,9 @@ static void ApplyPendingPreview() {
 
     ApplySettingsToOSD();
     if (App().hSettings) {
-        InvalidateRect(App().hSettings, &g_m.rcHeader, FALSE);
-        InvalidateRect(App().hSettings, &g_m.rcPreview, FALSE);
-        InvalidateRect(App().hSettings, &g_m.rcPositionText, FALSE);
+        InvalidateRect(App().hSettings, &Ui().rcHeader, FALSE);
+        InvalidateRect(App().hSettings, &Ui().rcPreview, FALSE);
+        InvalidateRect(App().hSettings, &Ui().rcPositionText, FALSE);
     }
     if (App().settingsOpen) ShowPreviewOSD();
 }

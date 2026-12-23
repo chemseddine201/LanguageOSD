@@ -10,6 +10,7 @@ add_executable(LanguageOSD WIN32
     src/app/language.cpp
     src/app/settings_store.cpp
     src/osd/osd.cpp
+    src/ui/ui_metrics.cpp
     res/app.rc
 )
 target_include_directories(LanguageOSD PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
