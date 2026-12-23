@@ -11,7 +11,7 @@ target_link_libraries(LanguageOSD PRIVATE
 )
 
 if(MSVC)
-    target_compile_options(LanguageOSD PRIVATE /W3 /permissive-)
+    target_compile_options(LanguageOSD PRIVATE /W4 /permissive-)
 else()
     target_compile_options(LanguageOSD PRIVATE -Wall -municode)
     target_link_options(LanguageOSD PRIVATE -municode)
