@@ -3,42 +3,20 @@
 // Settings panel (tray right-click): display time, location, opacity,
 // font size, background/font colors, and more - with real-time preview.
 #include "app/platform.hpp"
-#include <windowsx.h>
+
 #include <objidl.h>
 #include <shellapi.h>
-#include <commdlg.h>
-#include <commctrl.h>
-#include <shellscalingapi.h>
 #include <gdiplus.h>
-#include <string>
-#include <vector>
-#include <algorithm>
-#include <cmath>
-#include <cstdio>
-#include <cstdlib>
-#include <cwchar>
 
 #include "app/app_constants.hpp"
-#include "app/settings_types.hpp"
-#include "app/util.hpp"
-#include "app/settings_store.hpp"
-#include "app/language.hpp"
 #include "app/app_state.hpp"
+#include "app/settings_store.hpp"
+#include "app/util.hpp"
 #include "osd/osd.hpp"
-#include "ui/ui_metrics.hpp"
-#include "ui/ui_theme.hpp"
-#include "ui/ui_draw.hpp"
+#include "tray/tray.hpp"
 #include "ui/custom_controls.hpp"
 #include "ui/settings_window.hpp"
-#include "tray/tray.hpp"
-
-#pragma comment(lib, "user32.lib")
-#pragma comment(lib, "gdi32.lib")
-#pragma comment(lib, "gdiplus.lib")
-#pragma comment(lib, "shell32.lib")
-#pragma comment(lib, "comdlg32.lib")
-#pragma comment(lib, "shcore.lib")
-#pragma comment(lib, "comctl32.lib")
+#include "ui/ui_theme.hpp"
 
 #ifdef _MSC_VER
 #pragma comment(linker, "/SUBSYSTEM:WINDOWS")
