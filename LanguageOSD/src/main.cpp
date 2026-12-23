@@ -24,6 +24,7 @@
 #include "app/settings_store.hpp"
 #include "app/language.hpp"
 #include "app/app_state.hpp"
+#include "osd/osd.hpp"
 
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
@@ -43,11 +44,6 @@ using namespace Gdiplus;
 
 // ---- Globals ----
 
-static std::wstring g_text;
-static int g_alpha = 0;
-static int g_opacityAlpha = 0;
-static bool g_fading = false;
-static HFONT g_osdFont = nullptr;
 static HFONT g_uiFontNormal = nullptr;
 static HFONT g_uiFontSemibold = nullptr;
 static HFONT g_uiFontTitle = nullptr;
@@ -58,181 +54,7 @@ static HBRUSH g_brushCard = nullptr;
 static ULONG_PTR g_gdiplusToken = 0;
 
 // ---- Forward declarations ----
-static void PollForChanges();
-static void ShowOSD(int displayMs);
-static void StartFade();
-static void TickFade();
-static void ShowCurrentLanguageOSD();
 static void OpenSettings();
-static void ApplySettingsToOSD();
-static void ShowPreviewOSD();
-static void HidePreviewOSD();
-
-// ---- OSD window ----
-static void RecreateOSDFont() {
-    if (g_osdFont) { DeleteObject(g_osdFont); g_osdFont = nullptr; }
-    g_osdFont = CreateFontW(
-        -App().settings.fontSize, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-        DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-}
-
-static void ApplyOSDRegion() {
-    if (!App().hOSD) return;
-    HRGN rgn = CreateRoundRectRgn(0, 0, OSD_WIDTH + 1, OSD_HEIGHT + 1, 16, 16);
-    if (rgn) SetWindowRgn(App().hOSD, rgn, TRUE);
-}
-
-static void UpdateOSDPosition() {
-    if (!App().hOSD) return;
-    // While the settings panel is open the overlay is a live preview and must
-    // stay on the panel's monitor, even if another app currently has focus.
-    HWND anchor = (App().settingsOpen && App().hSettings) ? App().hSettings : GetForegroundWindow();
-    HMONITOR hm = anchor ? MonitorFromWindow(anchor, MONITOR_DEFAULTTONEAREST)
-                         : MonitorFromWindow(App().hOSD, MONITOR_DEFAULTTOPRIMARY);
-    MONITORINFO mi = { sizeof(mi) };
-    GetMonitorInfoW(hm, &mi);
-    const RECT& work = mi.rcWork;
-    int w = OSD_WIDTH, h = OSD_HEIGHT;
-    int x = work.left, y = work.top;
-    switch (App().settings.location) {
-    case 0: x = work.left; y = work.top; break;
-    case 1: x = work.left + (work.right - work.left - w) / 2; y = work.top; break;
-    case 2: x = work.right - w; y = work.top; break;
-    case 3: x = work.left; y = work.top + (work.bottom - work.top - h) / 2; break;
-    case 4: x = work.left + (work.right - work.left - w) / 2; y = work.top + (work.bottom - work.top - h) / 2; break;
-    case 5: x = work.right - w; y = work.top + (work.bottom - work.top - h) / 2; break;
-    case 6: x = work.left; y = work.bottom - h; break;
-    case 7: x = work.left + (work.right - work.left - w) / 2; y = work.bottom - h; break;
-    case 8: x = work.right - w; y = work.bottom - h; break;
-    }
-    x += 10; y += 10;
-    SetWindowPos(App().hOSD, HWND_TOPMOST, x, y, w, h,
-        SWP_NOACTIVATE | SWP_NOOWNERZORDER);
-}
-
-static void PaintOSD(HDC hdc) {
-    RECT rc = { 0, 0, OSD_WIDTH, OSD_HEIGHT };
-    HBRUSH bg = CreateSolidBrush(App().settings.bgColor);
-    FillRect(hdc, &rc, bg);
-    DeleteObject(bg);
-
-    SetBkMode(hdc, TRANSPARENT);
-    SetTextColor(hdc, App().settings.fontColor);
-    HFONT font = g_osdFont ? g_osdFont : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
-    HFONT old = (HFONT)SelectObject(hdc, font);
-    RECT tr = { 12, 8, OSD_WIDTH - 12, OSD_HEIGHT - 8 };
-
-    // Auto-fit oversized text into the OSD box.
-    SIZE sz = {};
-    GetTextExtentPoint32W(hdc, g_text.c_str(), (int)g_text.size(), &sz);
-    HFONT fitFont = nullptr;
-    int availW = tr.right - tr.left;
-    int availH = tr.bottom - tr.top;
-    if (sz.cx > availW || sz.cy > availH) {
-        double scaleW = (double)availW / (double)(sz.cx > 0 ? sz.cx : 1);
-        double scaleH = (double)availH / (double)(sz.cy > 0 ? sz.cy : 1);
-        double k = scaleW < scaleH ? scaleW : scaleH;
-        int newHeight = (int)(App().settings.fontSize * k) - 1;
-        if (newHeight < 8) newHeight = 8;
-        LOGFONTW lf = {};
-        if (GetObjectW(font, sizeof(lf), &lf)) {
-            lf.lfHeight = -newHeight;
-            lf.lfWidth = 0;
-            fitFont = CreateFontIndirectW(&lf);
-            if (fitFont) SelectObject(hdc, fitFont);
-        }
-    }
-    DrawTextW(hdc, g_text.c_str(), -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-    SelectObject(hdc, old);
-    if (fitFont) DeleteObject(fitFont);
-}
-
-static LRESULT CALLBACK OSDProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    switch (msg) {
-    case WM_PAINT: {
-        PAINTSTRUCT ps;
-        HDC hdc = BeginPaint(hwnd, &ps);
-        PaintOSD(hdc);
-        EndPaint(hwnd, &ps);
-        return 0;
-    }
-    case WM_NCHITTEST:
-        return HTTRANSPARENT;
-    case WM_ERASEBKGND:
-        return 1;
-    default:
-        return DefWindowProcW(hwnd, msg, wParam, lParam);
-    }
-}
-
-static int OpacityToAlpha() {
-    return ClampInt((255 * App().settings.opacity) / 100, 1, 255);
-}
-
-static void ShowOSD(int displayMs) {
-    if (!App().hOSD) return;
-    g_fading = false;
-    g_opacityAlpha = OpacityToAlpha();
-    g_alpha = g_opacityAlpha;
-    SetLayeredWindowAttributes(App().hOSD, 0, (BYTE)g_alpha, LWA_ALPHA);
-    UpdateOSDPosition();
-    ShowWindow(App().hOSD, SW_SHOWNOACTIVATE);
-    InvalidateRect(App().hOSD, nullptr, TRUE);
-    if (App().hTray) {
-        KillTimer(App().hTray, TIMER_HIDE);
-        KillTimer(App().hTray, TIMER_FADE);
-        SetTimer(App().hTray, TIMER_HIDE, (UINT)(displayMs > 0 ? displayMs : 1), nullptr);
-    }
-}
-
-static void StartFade() {
-    g_fading = true;
-    if (App().hTray) {
-        KillTimer(App().hTray, TIMER_HIDE);
-        SetTimer(App().hTray, TIMER_FADE, FADE_STEP_MS, nullptr);
-    }
-}
-
-static void TickFade() {
-    int step = g_opacityAlpha * FADE_STEP_MS / FADE_DURATION_MS;
-    if (step < 1) step = 1;
-    g_alpha -= step;
-    if (g_alpha <= 0) {
-        g_alpha = 0;
-        if (App().hTray) KillTimer(App().hTray, TIMER_FADE);
-        if (App().hOSD) ShowWindow(App().hOSD, SW_HIDE);
-        g_fading = false;
-    } else if (App().hOSD) {
-        SetLayeredWindowAttributes(App().hOSD, 0, (BYTE)g_alpha, LWA_ALPHA);
-    }
-}
-
-// ---- Detection ----
-static void PollForChanges() {
-    if (App().settingsOpen) return;
-    ForegroundInfo info = GetForegroundInfo();
-    if (!info.hwnd) return;
-    if (!App().lastForeground) {
-        App().lastForeground = info.hwnd;
-        App().lastHKL = info.hkl;
-        return;
-    }
-    if (info.hwnd != App().lastForeground || info.hkl != App().lastHKL) {
-        App().lastForeground = info.hwnd;
-        App().lastHKL = info.hkl;
-        g_text = BuildText(info.hkl);
-        ShowOSD(App().settings.autoDisplayMs);
-    }
-}
-
-static void ShowCurrentLanguageOSD() {
-    ForegroundInfo info = GetForegroundInfo();
-    App().lastForeground = info.hwnd;
-    App().lastHKL = info.hkl;
-    g_text = BuildText(info.hkl);
-    ShowOSD(App().settings.hotkeyDisplayMs);
-}
 
 // ==== Settings UI ====
 
@@ -1095,48 +917,6 @@ static void PaintSettings(HDC hdc, HWND hwnd) {
 }
 
 // ---- Live apply / preview ----
-static void ApplySettingsToOSD() {
-    RecreateOSDFont();
-    if (App().hOSD) {
-        g_opacityAlpha = OpacityToAlpha();
-        if (!g_fading && IsWindowVisible(App().hOSD)) {
-            g_alpha = g_opacityAlpha;
-            SetLayeredWindowAttributes(App().hOSD, 0, (BYTE)g_alpha, LWA_ALPHA);
-        }
-        UpdateOSDPosition();
-        InvalidateRect(App().hOSD, nullptr, TRUE);
-    }
-    if (App().hTray) {
-        KillTimer(App().hTray, TIMER_POLL);
-        SetTimer(App().hTray, TIMER_POLL, (UINT)ClampInt(App().settings.pollIntervalMs, POLL_MIN, POLL_MAX), nullptr);
-    }
-}
-
-static void ShowPreviewOSD() {
-    if (!App().hOSD) return;
-    if (App().hTray) {
-        KillTimer(App().hTray, TIMER_HIDE);
-        KillTimer(App().hTray, TIMER_FADE);
-    }
-    g_fading = false;
-    g_text = L"EN  English";
-    g_opacityAlpha = OpacityToAlpha();
-    g_alpha = g_opacityAlpha;
-    SetLayeredWindowAttributes(App().hOSD, 0, (BYTE)g_alpha, LWA_ALPHA);
-    UpdateOSDPosition();
-    ShowWindow(App().hOSD, SW_SHOWNOACTIVATE);
-    InvalidateRect(App().hOSD, nullptr, TRUE);
-}
-
-static void HidePreviewOSD() {
-    if (App().hTray) {
-        KillTimer(App().hTray, TIMER_HIDE);
-        KillTimer(App().hTray, TIMER_FADE);
-    }
-    g_fading = false;
-    if (App().hOSD) ShowWindow(App().hOSD, SW_HIDE);
-}
-
 static void ApplyPendingPreview() {
     App().settings = App().settingsPending;
     App().settings.autoDisplayMs = ClampInt(App().settings.autoDisplayMs, SHOWTIME_MIN, SHOWTIME_MAX);
@@ -1741,7 +1521,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     App().hIconSmall = LoadAppIcon(GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
 
     WNDCLASSW wc = {};
-    wc.lpfnWndProc = OSDProc;
+    wc.lpfnWndProc = OsdWindowProc;
     wc.hInstance = hInst;
     wc.lpszClassName = OSD_CLASS;
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
@@ -1812,7 +1592,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     if (App().hTrayIcon) { Shell_NotifyIconW(NIM_DELETE, &App().nid); DestroyIcon(App().hTrayIcon); App().hTrayIcon = nullptr; }
     if (App().hOSD) { DestroyWindow(App().hOSD); App().hOSD = nullptr; }
     if (App().hTray) { DestroyWindow(App().hTray); App().hTray = nullptr; }
-    if (g_osdFont) { DeleteObject(g_osdFont); g_osdFont = nullptr; }
+    ReleaseOSDFont();
     if (g_uiFontNormal) { DeleteObject(g_uiFontNormal); g_uiFontNormal = nullptr; }
     if (g_uiFontSemibold) { DeleteObject(g_uiFontSemibold); g_uiFontSemibold = nullptr; }
     if (g_uiFontTitle) { DeleteObject(g_uiFontTitle); g_uiFontTitle = nullptr; }
