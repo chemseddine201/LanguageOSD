@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.16)
+project(LanguageOSD LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+add_executable(LanguageOSD WIN32 src/main.cpp res/app.rc)
+
+target_link_libraries(LanguageOSD PRIVATE
+    user32 gdi32 gdiplus shell32 shcore
+)
+
+if(MSVC)
+    target_compile_options(LanguageOSD PRIVATE /W3 /permissive-)
+else()
+    target_compile_options(LanguageOSD PRIVATE -Wall -municode)
+    target_link_options(LanguageOSD PRIVATE -municode)
+endif()

@@ -1,0 +1,22 @@
+# Build outputs (CMake / MSBuild / Visual Studio)
+build/
+Release/
+Debug/
+x64/
+out/
+*.dir/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+*.slnx
+*.vcxproj
+*.vcxproj.filters
+*.vcxproj.user
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.exe
+*.log
+.vs/
