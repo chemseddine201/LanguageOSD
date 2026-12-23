@@ -31,7 +31,7 @@ Windows 10+ C++ Win32 desktop utility that detects keyboard-language (HKL) chang
 ## Build Instructions
 
 ### Prerequisites
-- CMake 3.10+
+- CMake 3.16+
 - Visual Studio 2022 or later (or Visual Studio Build Tools) with C++ workload
 - Windows SDK
 
@@ -40,8 +40,9 @@ Windows 10+ C++ Win32 desktop utility that detects keyboard-language (HKL) chang
 Visual Studio 2026 Build Tools is located at:
 `C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools`
 
+From the repository root:
+
 ```bat
-cd D:\win-lang-switch\LanguageOSD
 build.bat
 ```
 
@@ -50,10 +51,10 @@ Or manually:
 ```bat
 call "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\Common7\Tools\VsDevCmd.bat"
 cmake -G "Visual Studio 18 2026" -A x64 -B build .
-msbuild "D:\win-lang-switch\LanguageOSD\build\LanguageOSD.slnx" /p:Configuration=Release /m
+msbuild "build\LanguageOSD.slnx" /p:Configuration=Release /m
 ```
 
-The resulting executable is `Release\LanguageOSD.exe`
+The resulting executable is `Release\LanguageOSD.exe` for an in-source build
 (if you configure the separate `build` directory instead, it is
 `build\Release\LanguageOSD.exe`).
 
@@ -95,35 +96,34 @@ powershell -ExecutionPolicy Bypass -File tests\characterization.ps1
 ```
 repository root/
 ├── .gitignore
-└── LanguageOSD/
-    ├── CMakeLists.txt
-    ├── build.bat
-    ├── README.md
-    ├── res/
-    │   ├── app.rc
-    │   └── app.ico
-    ├── src/
-    │   ├── main.cpp                  # wWinMain, window classes, lifecycle
-    │   ├── app/                      # state, settings persistence, language helpers
-    │   │   ├── app_constants.hpp
-    │   │   ├── app_state.cpp / .hpp
-    │   │   ├── language.cpp / .hpp
-    │   │   ├── platform.hpp
-    │   │   ├── settings_store.cpp / .hpp
-    │   │   ├── settings_types.hpp
-    │   │   └── util.hpp
-    │   ├── osd/                      # overlay rendering, fade, preview, detection
-    │   │   └── osd.cpp / .hpp
-    │   ├── tray/                     # tray icon, menu, timers
-    │   │   └── tray.cpp / .hpp
-    │   └── ui/                       # settings panel, custom controls, theme
-    │       ├── custom_controls.cpp / .hpp
-    │       ├── settings_window.cpp / .hpp
-    │       ├── ui_draw.cpp / .hpp
-    │       ├── ui_metrics.cpp / .hpp
-    │       └── ui_theme.cpp / .hpp
-    └── tests/
-        └── characterization.ps1
+├── CMakeLists.txt
+├── build.bat
+├── README.md
+├── res/
+│   ├── app.rc
+│   └── app.ico
+├── src/
+│   ├── main.cpp                  # wWinMain, window classes, lifecycle
+│   ├── app/                      # state, settings persistence, language helpers
+│   │   ├── app_constants.hpp
+│   │   ├── app_state.cpp / .hpp
+│   │   ├── language.cpp / .hpp
+│   │   ├── platform.hpp
+│   │   ├── settings_store.cpp / .hpp
+│   │   ├── settings_types.hpp
+│   │   └── util.hpp
+│   ├── osd/                      # overlay rendering, fade, preview, detection
+│   │   └── osd.cpp / .hpp
+│   ├── tray/                     # tray icon, menu, timers
+│   │   └── tray.cpp / .hpp
+│   └── ui/                       # settings panel, custom controls, theme
+│       ├── custom_controls.cpp / .hpp
+│       ├── settings_window.cpp / .hpp
+│       ├── ui_draw.cpp / .hpp
+│       ├── ui_metrics.cpp / .hpp
+│       └── ui_theme.cpp / .hpp
+└── tests/
+    └── characterization.ps1
 ```
 
 ## License

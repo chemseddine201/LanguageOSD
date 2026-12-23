@@ -1,8 +1,8 @@
 @echo off
 setlocal enabledelayedexpansion
 
-REM Navigate to the project directory
-cd /d D:\win-lang-switch\LanguageOSD
+REM Navigate to the repository root (folder containing this script)
+cd /d "%~dp0"
 
 REM Setup Visual Studio 2026 Developer Environment
 call "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\Common7\Tools\VsDevCmd.bat"
