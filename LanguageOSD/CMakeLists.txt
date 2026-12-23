@@ -10,6 +10,8 @@ add_executable(LanguageOSD WIN32
     src/app/language.cpp
     src/app/settings_store.cpp
     src/osd/osd.cpp
+    src/ui/custom_controls.cpp
+    src/ui/ui_draw.cpp
     src/ui/ui_metrics.cpp
     src/ui/ui_theme.cpp
     res/app.rc
