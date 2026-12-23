@@ -270,7 +270,8 @@ $s = Open-Settings $tray
 Check 'settings window opened' ($s -ne [IntPtr]::Zero -and [W]::IsWindowVisible($s))
 Check 'settings window responsive (no hang/crash)' ([W]::Alive($s))
 $cc = [W]::ChildCount($s)
-Check 'all 34 child controls created' ($cc -eq 34) "children=$cc"
+Check 'all 35 child controls created' ($cc -eq 35) "children=$cc"
+Check 'switch-app display option exists and is off by default' ([W]::GetDlgItem($s, 2023) -ne [IntPtr]::Zero -and [W]::SendMessage([W]::GetDlgItem($s, 2023), 0x00F0, [IntPtr]0, [IntPtr]0).ToInt64() -eq 0)
 Check 'window switch time loaded' ((EditVal $s 2001) -eq '2000') "val=$(EditVal $s 2001)"
 Check 'hotkey time loaded' ((EditVal $s 2003) -eq '1000') "val=$(EditVal $s 2003)"
 Check 'poll interval loaded' ((EditVal $s 2005) -eq '120') "val=$(EditVal $s 2005)"
@@ -352,7 +353,7 @@ Section 'E. Resize, maximize, minimize/restore do not break layout'
 $swa = $script:swa
 [void][W]::MoveWindow($s, $swa.Left + 100, $swa.Top + 80, 760, 820, $true)
 Start-Sleep -Milliseconds 400
-Check 'after enlarge: alive, responsive, all controls' ([W]::Alive($s) -and [W]::ChildCount($s) -eq 34)
+Check 'after enlarge: alive, responsive, all controls' ([W]::Alive($s) -and [W]::ChildCount($s) -eq 35)
 $rBig = Rect $s
 Check 'window took new enlarged size' (($rBig.Right - $rBig.Left) -ge 700 -and ($rBig.Bottom - $rBig.Top) -ge 780) (RectStr $rBig)
 Save-WindowShot $s "$temp\final_settings_large.png"
@@ -367,12 +368,12 @@ Check 'minimum tracking size enforced via WM_GETMINMAXINFO' ($minX -ge 520 -and 
 Check 'maximum tracking size capped for professional layout' ($maxX -gt $minX -and $maxY -gt $minY -and $maxX -le 1010 -and $maxY -le 1035) "maxTrack=${maxX}x${maxY}"
 [void][W]::MoveWindow($s, $swa.Left + 150, $swa.Top + 100, $minX, $minY, $true)
 Start-Sleep -Milliseconds 350
-Check 'at minimum size: alive and controls intact' ([W]::Alive($s) -and [W]::ChildCount($s) -eq 34)
+Check 'at minimum size: alive and controls intact' ([W]::Alive($s) -and [W]::ChildCount($s) -eq 35)
 [void][W]::MoveWindow($s, $swa.Left + 60, $swa.Top + 40, $maxX, $maxY, $true)
 Start-Sleep -Milliseconds 450
 $okBtn = [W]::GetDlgItem($s, 2020)
 $okR = Rect $okBtn
-Check 'at maximum size: alive, responsive, OK button visible' ([W]::Alive($s) -and [W]::ChildCount($s) -eq 34 -and $okR.Left -ge $swa.Left -and $okR.Top -ge $swa.Top -and $okR.Right -le $swa.Right -and $okR.Bottom -le $swa.Bottom) "ok=$(RectStr $okR)"
+Check 'at maximum size: alive, responsive, OK button visible' ([W]::Alive($s) -and [W]::ChildCount($s) -eq 35 -and $okR.Left -ge $swa.Left -and $okR.Top -ge $swa.Top -and $okR.Right -le $swa.Right -and $okR.Bottom -le $swa.Bottom) "ok=$(RectStr $okR)"
 Save-WindowShot $s "$temp\final_settings_max.png"
 [void][W]::ShowWindow($s, 6)  # SW_MINIMIZE
 Start-Sleep -Milliseconds 300
@@ -399,7 +400,7 @@ Check 'Cancel does not write registry' ((GetReg) -eq $null)
 $s = Open-Settings $tray
 Check 'reopened after Cancel: defaults restored' ((EditVal $s 2008) -eq '90' -and (UData ([W]::GetDlgItem($s, 2018))) -eq 4 -and (EditVal $s 2001) -eq '2000') "op=$(EditVal $s 2008) loc=$(UData ([W]::GetDlgItem($s, 2018))) show=$(EditVal $s 2001)"
 Check 'reopened after Cancel: preview back at center 90%' ((Alpha $osd) -eq 229 -and (OsdAtDev $osd 4 $script:sdev)) "alpha=$(Alpha $osd) rect=$(RectStr (Rect $osd))"
-Check 'reopened after Cancel: all controls intact' ([W]::ChildCount($s) -eq 34 -and [W]::Alive($s))
+Check 'reopened after Cancel: all controls intact' ([W]::ChildCount($s) -eq 35 -and [W]::Alive($s))
 
 Section 'G. Apply persists, Cancel after Apply reverts to applied snapshot'
 SetEdit $s 2001 '3333'
@@ -410,11 +411,13 @@ SetEdit $s 2008 '60'
 ClickPicker ([W]::GetDlgItem($s, 2018)) 135 23   # top-right (index 2)
 $chkApply = [W]::GetDlgItem($s, 2017)
 if ([W]::SendMessage($chkApply, 0x00F0, [IntPtr]0, [IntPtr]0).ToInt64() -ne 1) { [void][W]::PostMessage($chkApply, 0x00F5, [IntPtr]0, [IntPtr]0); Start-Sleep -Milliseconds 200 }
+$appSwitchApply = [W]::GetDlgItem($s, 2023)
+if ([W]::SendMessage($appSwitchApply, 0x00F0, [IntPtr]0, [IntPtr]0).ToInt64() -ne 1) { [void][W]::PostMessage($appSwitchApply, 0x00F5, [IntPtr]0, [IntPtr]0); Start-Sleep -Milliseconds 200 }
 Check 'preview at top-right, 60% opacity' ((OsdAtDev $osd 2 $script:sdev) -and (Alpha $osd) -eq 153) "rect=$(RectStr (Rect $osd)) alpha=$(Alpha $osd)"
 ClickCmd $s 2019   # Apply
 Start-Sleep -Milliseconds 550
 $reg = GetReg
-Check 'Apply writes all settings to registry' ($reg -ne $null -and $reg.AutoDisplayMs -eq 3333 -and $reg.HotkeyDisplayMs -eq 1500 -and $reg.PollIntervalMs -eq 250 -and $reg.FontSize -eq 64 -and $reg.Opacity -eq 60 -and $reg.Location -eq 2 -and $reg.PauseOnStartup -eq 1) "Auto=$($reg.AutoDisplayMs) Hot=$($reg.HotkeyDisplayMs) Poll=$($reg.PollIntervalMs) Font=$($reg.FontSize) Opacity=$($reg.Opacity) Loc=$($reg.Location)"
+Check 'Apply writes all settings to registry' ($reg -ne $null -and $reg.AutoDisplayMs -eq 3333 -and $reg.HotkeyDisplayMs -eq 1500 -and $reg.PollIntervalMs -eq 250 -and $reg.FontSize -eq 64 -and $reg.Opacity -eq 60 -and $reg.Location -eq 2 -and $reg.PauseOnStartup -eq 1 -and $reg.ShowOnAppSwitch -eq 1) "Auto=$($reg.AutoDisplayMs) Hot=$($reg.HotkeyDisplayMs) Poll=$($reg.PollIntervalMs) Font=$($reg.FontSize) Opacity=$($reg.Opacity) Loc=$($reg.Location) AppSwitch=$($reg.ShowOnAppSwitch)"
 Check 'Apply keeps settings window open and preview visible' ([W]::IsWindowVisible($s) -and [W]::IsWindowVisible($osd))
 SetEdit $s 2008 '33'
 ClickPicker ([W]::GetDlgItem($s, 2018)) 32 88   # bottom-left (index 6)
@@ -425,7 +428,7 @@ Check 'Cancel after Apply closes window' (Wait-Gone $s 3000)
 $reg = GetReg
 Check 'Cancel after Apply leaves applied registry intact' ($reg.AutoDisplayMs -eq 3333 -and $reg.Opacity -eq 60 -and $reg.Location -eq 2 -and $reg.HotkeyDisplayMs -eq 1500 -and $reg.FontSize -eq 64) "Auto=$($reg.AutoDisplayMs) Opacity=$($reg.Opacity) Loc=$($reg.Location)"
 $s = Open-Settings $tray
-Check 'reopen after Apply+Cancel shows applied snapshot' ((EditVal $s 2001) -eq '3333' -and (EditVal $s 2003) -eq '1500' -and (EditVal $s 2005) -eq '250' -and (EditVal $s 2009) -eq '64' -and (EditVal $s 2008) -eq '60' -and (UData ([W]::GetDlgItem($s, 2018))) -eq 2) "show=$(EditVal $s 2001) hot=$(EditVal $s 2003) poll=$(EditVal $s 2005) font=$(EditVal $s 2009) opacity=$(EditVal $s 2008) loc=$(UData ([W]::GetDlgItem($s, 2018)))"
+Check 'reopen after Apply+Cancel shows applied snapshot' ((EditVal $s 2001) -eq '3333' -and (EditVal $s 2003) -eq '1500' -and (EditVal $s 2005) -eq '250' -and (EditVal $s 2009) -eq '64' -and (EditVal $s 2008) -eq '60' -and (UData ([W]::GetDlgItem($s, 2018))) -eq 2 -and [W]::SendMessage([W]::GetDlgItem($s, 2023), 0x00F0, [IntPtr]0, [IntPtr]0).ToInt64() -eq 1) "show=$(EditVal $s 2001) hot=$(EditVal $s 2003) poll=$(EditVal $s 2005) font=$(EditVal $s 2009) opacity=$(EditVal $s 2008) loc=$(UData ([W]::GetDlgItem($s, 2018)))"
 Check 'reopen after Apply+Cancel previews applied settings' ((Alpha $osd) -eq 153 -and (OsdAtDev $osd 2 $script:sdev)) "alpha=$(Alpha $osd) rect=$(RectStr (Rect $osd))"
 Save-WindowShot $s "$temp\final_settings_applied.png"
 SetEdit $s 2008 '44'
@@ -458,7 +461,7 @@ Check 'relaunch: hotkey OSD uses saved top-right location & 60% alpha' ([W]::IsW
 $totalMs = $tk.ElapsedMilliseconds
 Check 'relaunch: hotkey OSD uses saved 1500 ms duration before fading out' ($totalMs -ge 1700 -and $totalMs -le 2900) "hidden at total ${totalMs}ms (expected ~1800-2100ms)"
 $s = Open-Settings $tray
-Check 'relaunch: settings panel loads saved values' ((EditVal $s 2001) -eq '3333' -and (EditVal $s 2003) -eq '1500' -and (EditVal $s 2005) -eq '250' -and (EditVal $s 2009) -eq '64' -and (EditVal $s 2008) -eq '60' -and (UData ([W]::GetDlgItem($s, 2018))) -eq 2) "show=$(EditVal $s 2001) hot=$(EditVal $s 2003) poll=$(EditVal $s 2005) font=$(EditVal $s 2009) op=$(EditVal $s 2008) loc=$(UData ([W]::GetDlgItem($s, 2018)))"
+Check 'relaunch: settings panel loads saved values' ((EditVal $s 2001) -eq '3333' -and (EditVal $s 2003) -eq '1500' -and (EditVal $s 2005) -eq '250' -and (EditVal $s 2009) -eq '64' -and (EditVal $s 2008) -eq '60' -and (UData ([W]::GetDlgItem($s, 2018))) -eq 2 -and [W]::SendMessage([W]::GetDlgItem($s, 2023), 0x00F0, [IntPtr]0, [IntPtr]0).ToInt64() -eq 1) "show=$(EditVal $s 2001) hot=$(EditVal $s 2003) poll=$(EditVal $s 2005) font=$(EditVal $s 2009) op=$(EditVal $s 2008) loc=$(UData ([W]::GetDlgItem($s, 2018)))"
 Check 'relaunch: preview matches saved location/opacity' ((OsdAtDev $osd 2 $script:sdev) -and (Alpha $osd) -eq 153) "rect=$(RectStr (Rect $osd)) alpha=$(Alpha $osd)"
 
 Section 'I. Reset + OK saves defaults; tray duration presets work'
@@ -468,7 +471,7 @@ ClickCmd $s 2020
 $closed = Wait-Gone $s 3000
 Start-Sleep -Milliseconds 250
 $reg = GetReg
-Check 'Reset+OK closes and writes defaults to registry' ($closed -and $reg.AutoDisplayMs -eq 2000 -and $reg.HotkeyDisplayMs -eq 1000 -and $reg.PollIntervalMs -eq 120 -and $reg.FontSize -eq 40 -and $reg.Opacity -eq 90 -and $reg.Location -eq 4) "Auto=$($reg.AutoDisplayMs) Hot=$($reg.HotkeyDisplayMs) Font=$($reg.FontSize) Op=$($reg.Opacity) Loc=$($reg.Location)"
+Check 'Reset+OK closes and writes defaults to registry' ($closed -and $reg.AutoDisplayMs -eq 2000 -and $reg.HotkeyDisplayMs -eq 1000 -and $reg.PollIntervalMs -eq 120 -and $reg.FontSize -eq 40 -and $reg.Opacity -eq 90 -and $reg.Location -eq 4 -and $reg.ShowOnAppSwitch -eq 0) "Auto=$($reg.AutoDisplayMs) Hot=$($reg.HotkeyDisplayMs) Font=$($reg.FontSize) Op=$($reg.Opacity) Loc=$($reg.Location) AppSwitch=$($reg.ShowOnAppSwitch)"
 ClickCmd $tray 1100   # 1 second preset
 Start-Sleep -Milliseconds 350
 Check 'tray duration preset (1 s) updates registry' ((GetReg).AutoDisplayMs -eq 1000) "Auto=$((GetReg).AutoDisplayMs)"
@@ -495,15 +498,17 @@ ClickCmd $tray 1002
 Start-Sleep -Milliseconds 600
 Set-ItemProperty 'HKCU:\Software\LanguageOSD' -Name 'BgColor' -Value 0 -Type DWord
 Set-ItemProperty 'HKCU:\Software\LanguageOSD' -Name 'FontColor' -Value 65280 -Type DWord
+Set-ItemProperty 'HKCU:\Software\LanguageOSD' -Name 'ShowOnAppSwitch' -Value 1 -Type DWord
 $p = Start-Process $exe -PassThru
 $tray = Wait-Class 'LanguageOSD_Tray' 5000
 $osd = Wait-Class 'LanguageOSD_OSD' 2000
 Start-Sleep -Seconds 3
 $s = Open-Settings $tray
-Check 'settings opened for custom color load' ([W]::Alive($s) -and [W]::ChildCount($s) -eq 34)
+Check 'settings opened for custom color load' ([W]::Alive($s) -and [W]::ChildCount($s) -eq 35)
 Check 'black background loaded from registry as #000000' ((EditVal $s 2012) -eq '#000000') "val=$(EditVal $s 2012)"
 Check 'black swatch retains COLORREF 0 (not overwritten by default)' ((UData ([W]::GetDlgItem($s, 2011))) -eq 0) "udata=$(UData ([W]::GetDlgItem($s, 2011)))"
 Check 'custom green text color loaded as #00FF00' ((EditVal $s 2015) -eq '#00FF00') "val=$(EditVal $s 2015)"
+Check 'saved ShowOnAppSwitch registry value restored' ([W]::SendMessage([W]::GetDlgItem($s, 2023), 0x00F0, [IntPtr]0, [IntPtr]0).ToInt64() -eq 1)
 Save-WindowShot $s "$temp\final_settings_black.png"
 ClickCmd $s 2020
 [void](Wait-Gone $s 3000)

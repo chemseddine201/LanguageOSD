@@ -17,6 +17,8 @@ inline constexpr int IDI_APP_ICON = 101;
 inline constexpr int TIMER_POLL = 1;
 inline constexpr int TIMER_HIDE = 2;
 inline constexpr int TIMER_FADE = 3;
+inline constexpr int TIMER_DEBOUNCE = 4;
+inline constexpr int LANGUAGE_DEBOUNCE_MS = 250;
 inline constexpr int HOTKEY_ID = 1;
 inline constexpr UINT WM_TRAYICON = WM_APP + 1;
 inline constexpr UINT WM_APP_PICKER_CHANGED = WM_APP + 10;
@@ -61,7 +63,8 @@ enum : int {
     IDC_APPLY_BTN,
     IDC_OK_BTN,
     IDC_CANCEL_BTN,
-    IDC_RESET_BTN
+    IDC_RESET_BTN,
+    IDC_APP_SWITCH_CHK
 };
 
 // Settings ranges

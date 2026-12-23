@@ -14,6 +14,7 @@ struct Settings {
     COLORREF bgColor = RGB(0x2D, 0x2D, 0x2D);
     COLORREF fontColor = RGB(255, 255, 255);
     bool pauseOnStartup = false;
+    bool showOnAppSwitch = false;
 };
 
 } // namespace languageosd

@@ -18,6 +18,9 @@ struct OsdState {
     int opacityAlpha = 0;
     bool fading = false;
     HFONT font = nullptr;
+    bool debounceActive = false;
+    HWND pendingForeground = nullptr;
+    HKL pendingHKL = nullptr;
 };
 
 OsdState& Osd() {
@@ -65,6 +68,16 @@ void PaintOSD(HDC hdc) {
 
 int OpacityToAlpha() {
     return ClampInt((255 * App().settings.opacity) / 100, 1, 255);
+}
+
+void ScheduleLanguageChange(HWND foreground, HKL hkl) {
+    Osd().debounceActive = true;
+    Osd().pendingForeground = foreground;
+    Osd().pendingHKL = hkl;
+    if (App().hTray) {
+        KillTimer(App().hTray, TIMER_DEBOUNCE);
+        SetTimer(App().hTray, TIMER_DEBOUNCE, LANGUAGE_DEBOUNCE_MS, nullptr);
+    }
 }
 
 } // namespace
@@ -213,6 +226,13 @@ void HidePreviewOSD() {
     if (App().hOSD) ShowWindow(App().hOSD, SW_HIDE);
 }
 
+void CancelPendingLanguageChange() {
+    Osd().debounceActive = false;
+    Osd().pendingForeground = nullptr;
+    Osd().pendingHKL = nullptr;
+    if (App().hTray) KillTimer(App().hTray, TIMER_DEBOUNCE);
+}
+
 void PollForChanges() {
     if (App().settingsOpen) return;
     ForegroundInfo info = GetForegroundInfo();
@@ -220,17 +240,59 @@ void PollForChanges() {
     if (!App().lastForeground) {
         App().lastForeground = info.hwnd;
         App().lastHKL = info.hkl;
+        CancelPendingLanguageChange();
         return;
     }
-    if (info.hwnd != App().lastForeground || info.hkl != App().lastHKL) {
+    if (info.hwnd != App().lastForeground) {
         App().lastForeground = info.hwnd;
-        App().lastHKL = info.hkl;
-        Osd().text = BuildText(info.hkl);
-        ShowOSD(App().settings.autoDisplayMs);
+        if (App().settings.showOnAppSwitch) {
+            CancelPendingLanguageChange();
+            App().lastHKL = info.hkl;
+            Osd().text = BuildText(info.hkl);
+            ShowOSD(App().settings.autoDisplayMs);
+            return;
+        }
+        // App switches stay quiet unless the active language itself differs.
+        if (info.hkl == App().lastHKL) {
+            CancelPendingLanguageChange();
+            return;
+        }
     }
+    if (info.hkl == App().lastHKL) {
+        if (Osd().debounceActive) CancelPendingLanguageChange();
+        return;
+    }
+    if (Osd().debounceActive && Osd().pendingForeground == info.hwnd && Osd().pendingHKL == info.hkl) {
+        return;
+    }
+    ScheduleLanguageChange(info.hwnd, info.hkl);
+}
+
+void CommitPendingLanguageChange() {
+    if (App().hTray) KillTimer(App().hTray, TIMER_DEBOUNCE);
+    if (!Osd().debounceActive) return;
+    HWND pendingForeground = Osd().pendingForeground;
+    HKL pendingHKL = Osd().pendingHKL;
+    Osd().debounceActive = false;
+    Osd().pendingForeground = nullptr;
+    Osd().pendingHKL = nullptr;
+    if (App().paused || App().settingsOpen) return;
+    ForegroundInfo info = GetForegroundInfo();
+    if (!info.hwnd) return;
+    if (info.hwnd != pendingForeground || info.hkl != pendingHKL) {
+        // The foreground state moved again while waiting; evaluate the latest sample.
+        PollForChanges();
+        return;
+    }
+    if (pendingHKL == App().lastHKL) return;
+    App().lastForeground = info.hwnd;
+    App().lastHKL = pendingHKL;
+    Osd().text = BuildText(pendingHKL);
+    ShowOSD(App().settings.autoDisplayMs);
 }
 
 void ShowCurrentLanguageOSD() {
+    CancelPendingLanguageChange();
     ForegroundInfo info = GetForegroundInfo();
     App().lastForeground = info.hwnd;
     App().lastHKL = info.hkl;

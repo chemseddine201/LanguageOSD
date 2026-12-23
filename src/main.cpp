@@ -115,6 +115,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
         KillTimer(App().hTray, TIMER_POLL);
         KillTimer(App().hTray, TIMER_HIDE);
         KillTimer(App().hTray, TIMER_FADE);
+        KillTimer(App().hTray, TIMER_DEBOUNCE);
     }
     if (App().hSettings) {
         HWND hs = App().hSettings;

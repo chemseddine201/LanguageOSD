@@ -22,7 +22,7 @@ struct UiMetrics {
     RECT rcShowEdit, rcShowSpin, rcShowUnit;
     RECT rcHotkeyEdit, rcHotkeySpin, rcHotkeyUnit;
     RECT rcPollEdit, rcPollSpin, rcPollUnit;
-    RECT rcPause;
+    RECT rcPause, rcAppSwitch;
     RECT rcPosition, rcPicker, rcPositionText;
     RECT rcAppearance;
     RECT rcOpacitySlider, rcOpacityEdit, rcOpacityUnit;

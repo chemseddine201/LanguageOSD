@@ -5,7 +5,8 @@ Windows 10+ C++ Win32 desktop utility that detects keyboard-language (HKL) chang
 ## Features
 
 - **Detection**: Polls the foreground window's keyboard layout every ~120 ms via timer. The layout is read from the foreground window's thread, so each application's active input language is reported correctly (not this app's own thread).
-- **Triggers**: Shows on language changes and on foreground-window changes; never flashes on startup.
+- **Triggers**: Shows when the keyboard language actually changes; app switches stay quiet by default (enable **Show OSD when switching between apps** to show on every app switch). Never flashes on startup.
+- **Debounced language detection**: Language changes are compared against the previous layout and debounced by 250 ms, so switching rapidly between several languages shows only the settled final language, and returning to the previous language shows nothing.
 - **Hotkey**: `Ctrl+Alt+O` shows the current language using the configured hotkey duration.
 - **Language display**: Short code (ISO 639) + full native name.
 - **OSD window**: `WS_POPUP` + layered, topmost, toolwindow, transparent, no-activate, click-through.
@@ -22,7 +23,7 @@ Windows 10+ C++ Win32 desktop utility that detects keyboard-language (HKL) chang
   - Display: window-switch time, hotkey time and poll interval (numeric input with `+` / `−` steppers)
   - Position: 3×3 location picker (per monitor work area)
   - Appearance: opacity slider (10–100 %) with numeric entry, font size (8–200 px), background and text colors with hex readout and color picker
-  - Extra: Pause detection on startup
+  - Extra: Pause detection on startup, and opt-in OSD display when switching between apps
   - Live preview overlay while editing; **Apply** saves without closing, **OK** saves and closes, **Cancel** / title-bar close reverts unsaved changes, **Reset** restores defaults
 - **Persistence**: All settings stored in `HKCU\Software\LanguageOSD`.
 - **Single instance**: Mutex prevents multiple instances.
@@ -75,7 +76,7 @@ Release\LanguageOSD.exe
 ## Usage
 
 - The application runs silently in the system tray with its own logo icon (no console window, no taskbar entry).
-- Switch keyboard languages with `Alt+Shift` or `Win+Space` in any application, or click into a different window: a semi-transparent overlay appears showing that window's active language for the configured time (default 2 s) and fades out.
+- Switch keyboard languages with `Alt+Shift` or `Win+Space` in any application: a semi-transparent overlay appears showing the new language for the configured time (default 2 s) and fades out. Switching between applications does not show the overlay unless their active language differs, or you enable **Show OSD when switching between apps** in Settings.
 - `Ctrl+Alt+O` immediately shows the current language (default 1 s).
 - Right-click the tray icon to show the current language, pick a display duration, pause/resume detection, open `Settings…`, or `Exit`.
 - In the settings panel, changes preview live on the overlay; use `Apply` to keep the panel open, `OK` to save and close, or `Cancel` to discard.

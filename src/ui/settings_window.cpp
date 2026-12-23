@@ -37,6 +37,7 @@ struct SettingsUi {
     HWND lblHotkey = nullptr, hotkeyEdit = nullptr, hotkeySpin = nullptr, hotkeyUnit = nullptr;
     HWND lblPoll = nullptr, pollEdit = nullptr, pollSpin = nullptr, pollUnit = nullptr;
     HWND pauseChk = nullptr;
+    HWND appSwitchChk = nullptr;
     HWND picker = nullptr;
     HWND lblOpacity = nullptr, opacitySlider = nullptr, opacityEdit = nullptr, opacityUnit = nullptr;
     HWND lblFontSize = nullptr, fontSizeEdit = nullptr, fontSizeSpin = nullptr, fontSizeUnit = nullptr;
@@ -157,6 +158,10 @@ static void CreateSettingsControls(HWND hwnd) {
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
         0, 0, 10, 10, hwnd, (HMENU)(INT_PTR)IDC_PAUSE_CHK, App().hInst, nullptr);
     if (UiControls().pauseChk) SendMessageW(UiControls().pauseChk, WM_SETFONT, (WPARAM)Theme().normal, FALSE);
+    UiControls().appSwitchChk = CreateWindowExW(0, L"BUTTON", L"Show OSD when switching between apps",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
+        0, 0, 10, 10, hwnd, (HMENU)(INT_PTR)IDC_APP_SWITCH_CHK, App().hInst, nullptr);
+    if (UiControls().appSwitchChk) SendMessageW(UiControls().appSwitchChk, WM_SETFONT, (WPARAM)Theme().normal, FALSE);
 
     // Position card
     UiControls().picker = CreateWindowExW(0, PICKER_CLASS, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
@@ -226,6 +231,7 @@ static void PositionSettingsControls() {
     put(UiControls().pollUnit, Ui().rcPollUnit);
 
     put(UiControls().pauseChk, Ui().rcPause);
+    put(UiControls().appSwitchChk, Ui().rcAppSwitch);
     put(UiControls().picker, Ui().rcPicker);
 
     putLabel(UiControls().lblOpacity, Ui().rcOpacitySlider);
@@ -418,6 +424,9 @@ static void LoadSettingsIntoControls(HWND hwnd) {
     if (UiControls().pauseChk) {
         SendMessageW(UiControls().pauseChk, BM_SETCHECK, App().settingsPending.pauseOnStartup ? BST_CHECKED : BST_UNCHECKED, 0);
     }
+    if (UiControls().appSwitchChk) {
+        SendMessageW(UiControls().appSwitchChk, BM_SETCHECK, App().settingsPending.showOnAppSwitch ? BST_CHECKED : BST_UNCHECKED, 0);
+    }
     ApplyEditMargins();
 
     App().updatingUi = prev;
@@ -492,6 +501,9 @@ static void ReadControlsIntoPending(HWND hwnd, bool normalize) {
     if (UiControls().pauseChk) {
         App().settingsPending.pauseOnStartup = (SendMessageW(UiControls().pauseChk, BM_GETCHECK, 0, 0) == BST_CHECKED);
     }
+    if (UiControls().appSwitchChk) {
+        App().settingsPending.showOnAppSwitch = (SendMessageW(UiControls().appSwitchChk, BM_GETCHECK, 0, 0) == BST_CHECKED);
+    }
 }
 
 static void CommitSettings(HWND hwnd, bool close) {
@@ -502,6 +514,7 @@ static void CommitSettings(HWND hwnd, bool close) {
     ApplyPendingPreview();
     if (close) {
         App().settingsOpen = false;
+        CancelPendingLanguageChange();
         HidePreviewOSD();
         App().lastForeground = nullptr;
         App().lastHKL = nullptr;
@@ -517,6 +530,7 @@ static void CloseSettingsWindow(HWND hwnd, bool revert) {
         App().settingsPending = App().settings;
     }
     App().settingsOpen = false;
+    CancelPendingLanguageChange();
     HidePreviewOSD();
     if (revert) ApplySettingsToOSD();
     App().lastForeground = nullptr;
@@ -741,6 +755,11 @@ LRESULT CALLBACK SettingsWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
                 App().settingsPending.pauseOnStartup = (SendMessageW(UiControls().pauseChk, BM_GETCHECK, 0, 0) == BST_CHECKED);
             }
             return 0;
+        case IDC_APP_SWITCH_CHK:
+            if (code == BN_CLICKED) {
+                App().settingsPending.showOnAppSwitch = (SendMessageW(UiControls().appSwitchChk, BM_GETCHECK, 0, 0) == BST_CHECKED);
+            }
+            return 0;
         case IDC_APPLY_BTN:
             if (code == BN_CLICKED) CommitSettings(hwnd, false);
             return 0;
@@ -771,6 +790,7 @@ LRESULT CALLBACK SettingsWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
 }
 
 void OpenSettings() {
+    CancelPendingLanguageChange();
     if (App().hSettings) {
         if (IsIconic(App().hSettings)) ShowWindow(App().hSettings, SW_RESTORE);
         ShowWindow(App().hSettings, SW_SHOW);

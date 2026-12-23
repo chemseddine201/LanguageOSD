@@ -51,7 +51,7 @@ void ComputeMetricsInto(UiMetrics& m, int clientW, int clientH, int dpi) {
     int titleBlock = m.cardPadY + m.cardTitleH + m.titleGap;
 
     // ---- Display card ----
-    int displayH = titleBlock + 3 * m.rowH + 2 * m.rowGap + m.rowGap + m.chkH + m.cardPadY;
+    int displayH = titleBlock + 3 * m.rowH + 2 * m.rowGap + m.rowGap + 2 * m.chkH + S(4) + m.cardPadY;
     m.rcDisplay = MakeRect(left, y, right, y + displayH);
     int cy = y + titleBlock;
     auto placeNumericRow = [&](int rowY, RECT& rcEdit, RECT& rcSpin, RECT& rcUnit) {
@@ -64,6 +64,7 @@ void ComputeMetricsInto(UiMetrics& m, int clientW, int clientH, int dpi) {
     placeNumericRow(cy + 2 * (m.rowH + m.rowGap), m.rcPollEdit, m.rcPollSpin, m.rcPollUnit);
     int chkY = cy + 3 * m.rowH + 2 * m.rowGap + m.rowGap;
     m.rcPause = MakeRect(innerL, chkY, innerR, chkY + m.chkH);
+    m.rcAppSwitch = MakeRect(innerL, chkY + m.chkH + S(4), innerR, chkY + 2 * m.chkH + S(4));
     y += displayH + m.cardGap;
 
     // ---- Position card ----

@@ -25,6 +25,8 @@ void HidePreviewOSD();
 
 // Language-change detection and hotkey display.
 void PollForChanges();
+void CommitPendingLanguageChange();
+void CancelPendingLanguageChange();
 void ShowCurrentLanguageOSD();
 
 } // namespace languageosd

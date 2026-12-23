@@ -19,6 +19,8 @@ void SaveSettings(const Settings& settings) {
     RegSetValueExW(hKey, L"FontColor", 0, REG_DWORD, (const BYTE*)&settings.fontColor, sizeof(DWORD));
     DWORD pause = settings.pauseOnStartup ? 1 : 0;
     RegSetValueExW(hKey, L"PauseOnStartup", 0, REG_DWORD, (const BYTE*)&pause, sizeof(DWORD));
+    DWORD appSwitch = settings.showOnAppSwitch ? 1 : 0;
+    RegSetValueExW(hKey, L"ShowOnAppSwitch", 0, REG_DWORD, (const BYTE*)&appSwitch, sizeof(DWORD));
     RegCloseKey(hKey);
 }
 
@@ -40,6 +42,7 @@ void LoadSettings(Settings& settings) {
     readDword(L"BgColor", v, found); if (found) settings.bgColor = (COLORREF)v;
     readDword(L"FontColor", v, found); if (found) settings.fontColor = (COLORREF)v;
     readDword(L"PauseOnStartup", v, found); if (found) settings.pauseOnStartup = (v != 0);
+    readDword(L"ShowOnAppSwitch", v, found); if (found) settings.showOnAppSwitch = (v != 0);
     RegCloseKey(hKey);
 }
 

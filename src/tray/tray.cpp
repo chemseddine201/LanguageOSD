@@ -89,6 +89,8 @@ LRESULT CALLBACK TrayWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
     case WM_TIMER:
         if (wParam == TIMER_POLL) {
             if (!App().paused && !App().settingsOpen) PollForChanges();
+        } else if (wParam == TIMER_DEBOUNCE) {
+            CommitPendingLanguageChange();
         } else if (wParam == TIMER_HIDE) {
             KillTimer(hwnd, TIMER_HIDE);
             StartFade();
@@ -107,6 +109,7 @@ LRESULT CALLBACK TrayWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         int id = LOWORD(wParam);
         if (id == IDM_PAUSE) {
             App().paused = !App().paused;
+            CancelPendingLanguageChange();
         } else if (id == IDM_SETTINGS) {
             OpenSettings();
         } else if (id == IDM_EXIT) {
