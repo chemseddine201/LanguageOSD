@@ -26,6 +26,7 @@
 #include "app/app_state.hpp"
 #include "osd/osd.hpp"
 #include "ui/ui_metrics.hpp"
+#include "ui/ui_theme.hpp"
 
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
@@ -45,13 +46,6 @@ using namespace Gdiplus;
 
 // ---- Globals ----
 
-static HFONT g_uiFontNormal = nullptr;
-static HFONT g_uiFontSemibold = nullptr;
-static HFONT g_uiFontTitle = nullptr;
-static HFONT g_uiFontSubtitle = nullptr;
-static HFONT g_uiFontSection = nullptr;
-static HFONT g_uiFontName = nullptr;
-static HBRUSH g_brushCard = nullptr;
 static ULONG_PTR g_gdiplusToken = 0;
 
 // ---- Forward declarations ----
@@ -90,36 +84,6 @@ struct SettingsUi {
 };
 static SettingsUi g_ui;
 
-// ---- UI fonts ----
-static HFONT CreatePointFont(int pointSize, int weight, int dpi) {
-    LOGFONTW lf = {};
-    lf.lfHeight = -MulDiv(pointSize, dpi, 72);
-    lf.lfWeight = weight;
-    lf.lfCharSet = DEFAULT_CHARSET;
-    lf.lfOutPrecision = OUT_DEFAULT_PRECIS;
-    lf.lfClipPrecision = CLIP_DEFAULT_PRECIS;
-    lf.lfQuality = CLEARTYPE_QUALITY;
-    lf.lfPitchAndFamily = DEFAULT_PITCH | FF_DONTCARE;
-    wcscpy_s(lf.lfFaceName, L"Segoe UI");
-    return CreateFontIndirectW(&lf);
-}
-
-static void RecreateUIFonts(int dpi) {
-    if (g_uiFontNormal) DeleteObject(g_uiFontNormal);
-    if (g_uiFontSemibold) DeleteObject(g_uiFontSemibold);
-    if (g_uiFontTitle) DeleteObject(g_uiFontTitle);
-    if (g_uiFontSubtitle) DeleteObject(g_uiFontSubtitle);
-    if (g_uiFontSection) DeleteObject(g_uiFontSection);
-    if (g_uiFontName) DeleteObject(g_uiFontName);
-
-    g_uiFontNormal = CreatePointFont(9, FW_NORMAL, dpi);
-    g_uiFontSemibold = CreatePointFont(9, FW_SEMIBOLD, dpi);
-    g_uiFontTitle = CreatePointFont(14, FW_SEMIBOLD, dpi);
-    g_uiFontSubtitle = CreatePointFont(9, FW_NORMAL, dpi);
-    g_uiFontSection = CreatePointFont(10, FW_SEMIBOLD, dpi);
-    g_uiFontName = CreatePointFont(12, FW_SEMIBOLD, dpi);
-}
-
 // ---- Custom controls ----
 
 // Color swatch button.
@@ -130,7 +94,7 @@ static LRESULT CALLBACK SwatchProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
         HDC hdc = BeginPaint(hwnd, &ps);
         RECT rc;
         GetClientRect(hwnd, &rc);
-        FillRect(hdc, &rc, g_brushCard);
+        FillRect(hdc, &rc, Theme().cardBrush);
         COLORREF c = (COLORREF)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
         Graphics g(hdc);
         g.SetSmoothingMode(SmoothingModeAntiAlias);
@@ -222,7 +186,7 @@ static LRESULT CALLBACK SliderProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
         HDC hdc = BeginPaint(hwnd, &ps);
         RECT rc;
         GetClientRect(hwnd, &rc);
-        FillRect(hdc, &rc, g_brushCard);
+        FillRect(hdc, &rc, Theme().cardBrush);
         int w = rc.right, h = rc.bottom;
         float s = Ui().scale;
         int value = ClampInt((int)GetWindowLongPtrW(hwnd, GWLP_USERDATA), 0, 100);
@@ -346,7 +310,7 @@ static LRESULT CALLBACK PickerProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
         HDC hdc = BeginPaint(hwnd, &ps);
         RECT rc;
         GetClientRect(hwnd, &rc);
-        FillRect(hdc, &rc, g_brushCard);
+        FillRect(hdc, &rc, Theme().cardBrush);
         float s = Ui().scale;
         int selected = (int)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
         float pad, gap, cw, ch;
@@ -464,11 +428,11 @@ static void ApplyUiFonts(HWND hwnd) {
         wchar_t name[64] = {};
         GetClassNameW(child, name, 64);
         if (wcscmp(name, SWATCH_CLASS) != 0 && wcscmp(name, SLIDER_CLASS) != 0 && wcscmp(name, PICKER_CLASS) != 0) {
-            SendMessageW(child, WM_SETFONT, (WPARAM)g_uiFontNormal, FALSE);
+            SendMessageW(child, WM_SETFONT, (WPARAM)Theme().normal, FALSE);
         }
         return TRUE;
     }, 0);
-    if (g_ui.okBtn) SendMessageW(g_ui.okBtn, WM_SETFONT, (WPARAM)g_uiFontSemibold, TRUE);
+    if (g_ui.okBtn) SendMessageW(g_ui.okBtn, WM_SETFONT, (WPARAM)Theme().semibold, TRUE);
 }
 
 static HWND MakeLabel(HWND parent, const wchar_t* text, int id, bool secondary) {
@@ -476,7 +440,7 @@ static HWND MakeLabel(HWND parent, const wchar_t* text, int id, bool secondary) 
         WS_CHILD | WS_VISIBLE | SS_LEFT | SS_CENTERIMAGE | SS_NOPREFIX,
         0, 0, 10, 10, parent, (HMENU)(INT_PTR)id, App().hInst, nullptr);
     if (h) {
-        SendMessageW(h, WM_SETFONT, (WPARAM)g_uiFontNormal, FALSE);
+        SendMessageW(h, WM_SETFONT, (WPARAM)Theme().normal, FALSE);
         if (secondary) SetWindowLongPtrW(h, GWLP_USERDATA, 1);
     }
     return h;
@@ -487,7 +451,7 @@ static HWND MakeEdit(HWND parent, int id, bool withSpin) {
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_NUMBER | ES_RIGHT | ES_AUTOHSCROLL,
         0, 0, 10, 10, parent, (HMENU)(INT_PTR)id, App().hInst, nullptr);
     if (h) {
-        SendMessageW(h, WM_SETFONT, (WPARAM)g_uiFontNormal, FALSE);
+        SendMessageW(h, WM_SETFONT, (WPARAM)Theme().normal, FALSE);
         int leftMargin = (int)lroundf(6.0f * Ui().scale);
         int rightMargin = withSpin ? Ui().spinW + (int)lroundf(4.0f * Ui().scale) : leftMargin;
         SendMessageW(h, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(leftMargin, rightMargin));
@@ -510,7 +474,7 @@ static HWND MakeButton(HWND parent, int id, const wchar_t* text, bool isDefault)
     DWORD style = WS_CHILD | WS_VISIBLE | WS_TABSTOP | (isDefault ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON);
     HWND h = CreateWindowExW(0, L"BUTTON", text, style, 0, 0, 10, 10, parent,
         (HMENU)(INT_PTR)id, App().hInst, nullptr);
-    if (h) SendMessageW(h, WM_SETFONT, (WPARAM)g_uiFontNormal, FALSE);
+    if (h) SendMessageW(h, WM_SETFONT, (WPARAM)Theme().normal, FALSE);
     return h;
 }
 
@@ -560,7 +524,7 @@ static void CreateSettingsControls(HWND hwnd) {
     g_ui.pauseChk = CreateWindowExW(0, L"BUTTON", L"Start paused (resume from the tray menu)",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
         0, 0, 10, 10, hwnd, (HMENU)(INT_PTR)IDC_PAUSE_CHK, App().hInst, nullptr);
-    if (g_ui.pauseChk) SendMessageW(g_ui.pauseChk, WM_SETFONT, (WPARAM)g_uiFontNormal, FALSE);
+    if (g_ui.pauseChk) SendMessageW(g_ui.pauseChk, WM_SETFONT, (WPARAM)Theme().normal, FALSE);
 
     // Position card
     g_ui.picker = CreateWindowExW(0, PICKER_CLASS, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
@@ -722,19 +686,19 @@ static void PaintSettings(HDC hdc, HWND hwnd) {
     int gap = (int)lroundf(8.0f * s);
 
     // Header
-    HFONT oldFont = (HFONT)SelectObject(hdc, g_uiFontTitle);
+    HFONT oldFont = (HFONT)SelectObject(hdc, Theme().title);
     SetTextColor(hdc, CLR_TEXT);
     RECT tr = MakeRect(Ui().marginX, Ui().marginTop, Ui().rcPreview.left - gap, Ui().marginTop + (int)lroundf(24.0f * s));
     DrawTextW(hdc, L"LanguageOSD Settings", -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
-    SelectObject(hdc, g_uiFontSubtitle);
+    SelectObject(hdc, Theme().subtitle);
     SetTextColor(hdc, CLR_TEXT_SECONDARY);
     RECT sr = MakeRect(Ui().marginX, Ui().marginTop + (int)lroundf(23.0f * s),
         Ui().rcPreview.left - gap, Ui().marginTop + (int)lroundf(40.0f * s));
     DrawTextW(hdc, L"Keyboard language overlay", -1, &sr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
     // Card titles
-    SelectObject(hdc, g_uiFontSection);
+    SelectObject(hdc, Theme().section);
     SetTextColor(hdc, CLR_TEXT);
     auto cardTitle = [&](const RECT& card, const wchar_t* text) {
         RECT r = MakeRect(card.left + Ui().cardPadX, card.top + Ui().cardPadY,
@@ -749,17 +713,17 @@ static void PaintSettings(HDC hdc, HWND hwnd) {
     int loc = ClampInt(App().settingsPending.location, 0, LOCATION_COUNT - 1);
     RECT pr = Ui().rcPositionText;
     RECT cap = MakeRect(pr.left, pr.top, pr.right, pr.top + (int)lroundf(16.0f * s));
-    SelectObject(hdc, g_uiFontSubtitle);
+    SelectObject(hdc, Theme().subtitle);
     SetTextColor(hdc, CLR_TEXT_SECONDARY);
     DrawTextW(hdc, L"SELECTED POSITION", -1, &cap, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
     RECT nr = MakeRect(pr.left, pr.top + (int)lroundf(19.0f * s), pr.right, pr.top + (int)lroundf(42.0f * s));
-    SelectObject(hdc, g_uiFontName);
+    SelectObject(hdc, Theme().name);
     SetTextColor(hdc, CLR_TEXT);
     DrawTextW(hdc, LOCATION_NAMES[loc], -1, &nr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
     RECT hr = MakeRect(pr.left, pr.top + (int)lroundf(48.0f * s), pr.right, pr.bottom);
-    SelectObject(hdc, g_uiFontSubtitle);
+    SelectObject(hdc, Theme().subtitle);
     SetTextColor(hdc, CLR_TEXT_SECONDARY);
     DrawTextW(hdc, L"Click a cell or use the arrow keys to move the overlay on screen.", -1, &hr,
         DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
@@ -944,7 +908,7 @@ static LRESULT CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
         App().hSettings = hwnd;
         INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_UPDOWN_CLASS | ICC_STANDARD_CLASSES };
         InitCommonControlsEx(&icc);
-        if (!g_brushCard) g_brushCard = CreateSolidBrush(CLR_CARD_BG);
+        if (!Theme().cardBrush) Theme().cardBrush = CreateSolidBrush(CLR_CARD_BG);
         int dpi = GetDpiForWindow(hwnd);
         if (dpi <= 0) dpi = 96;
         RecreateUIFonts(dpi);
@@ -1034,19 +998,19 @@ static LRESULT CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
         SetBkMode(hdc, TRANSPARENT);
         bool secondary = ctl && GetWindowLongPtrW(ctl, GWLP_USERDATA) != 0;
         SetTextColor(hdc, secondary ? CLR_TEXT_SECONDARY : CLR_TEXT);
-        return (LRESULT)g_brushCard;
+        return (LRESULT)Theme().cardBrush;
     }
     case WM_CTLCOLORBTN: {
         HDC hdc = (HDC)wParam;
         SetBkMode(hdc, TRANSPARENT);
         SetTextColor(hdc, CLR_TEXT);
-        return (LRESULT)g_brushCard;
+        return (LRESULT)Theme().cardBrush;
     }
     case WM_CTLCOLOREDIT: {
         HDC hdc = (HDC)wParam;
         SetBkColor(hdc, CLR_CARD_BG);
         SetTextColor(hdc, CLR_TEXT);
-        return (LRESULT)g_brushCard;
+        return (LRESULT)Theme().cardBrush;
     }
     case WM_HSCROLL: {
         if ((HWND)lParam == g_ui.opacitySlider) {
@@ -1367,7 +1331,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
         return 0;
     }
 
-    g_brushCard = CreateSolidBrush(CLR_CARD_BG);
+    Theme().cardBrush = CreateSolidBrush(CLR_CARD_BG);
     App().hIconLarge = LoadAppIcon(GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON));
     App().hIconSmall = LoadAppIcon(GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
 
@@ -1444,13 +1408,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     if (App().hOSD) { DestroyWindow(App().hOSD); App().hOSD = nullptr; }
     if (App().hTray) { DestroyWindow(App().hTray); App().hTray = nullptr; }
     ReleaseOSDFont();
-    if (g_uiFontNormal) { DeleteObject(g_uiFontNormal); g_uiFontNormal = nullptr; }
-    if (g_uiFontSemibold) { DeleteObject(g_uiFontSemibold); g_uiFontSemibold = nullptr; }
-    if (g_uiFontTitle) { DeleteObject(g_uiFontTitle); g_uiFontTitle = nullptr; }
-    if (g_uiFontSubtitle) { DeleteObject(g_uiFontSubtitle); g_uiFontSubtitle = nullptr; }
-    if (g_uiFontSection) { DeleteObject(g_uiFontSection); g_uiFontSection = nullptr; }
-    if (g_uiFontName) { DeleteObject(g_uiFontName); g_uiFontName = nullptr; }
-    if (g_brushCard) { DeleteObject(g_brushCard); g_brushCard = nullptr; }
+    ReleaseUiTheme();
     if (App().hIconLarge) { DestroyIcon(App().hIconLarge); App().hIconLarge = nullptr; }
     if (App().hIconSmall) { DestroyIcon(App().hIconSmall); App().hIconSmall = nullptr; }
     CloseHandle(mutex);
