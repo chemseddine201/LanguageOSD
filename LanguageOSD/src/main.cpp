@@ -21,6 +21,8 @@
 #include "app/app_constants.hpp"
 #include "app/settings_types.hpp"
 #include "app/util.hpp"
+#include "app/settings_store.hpp"
+#include "app/language.hpp"
 
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
@@ -79,92 +81,9 @@ static void StartFade();
 static void TickFade();
 static void ShowCurrentLanguageOSD();
 static void OpenSettings();
-static void SaveSettings();
 static void ApplySettingsToOSD();
 static void ShowPreviewOSD();
 static void HidePreviewOSD();
-
-// ---- Registry persistence ----
-static void SaveSettings() {
-    HKEY hKey;
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, REG_KEY, 0, nullptr, REG_OPTION_NON_VOLATILE,
-        KEY_SET_VALUE, nullptr, &hKey, nullptr) != ERROR_SUCCESS) return;
-    RegSetValueExW(hKey, L"AutoDisplayMs", 0, REG_DWORD, (const BYTE*)&g_settings.autoDisplayMs, sizeof(DWORD));
-    RegSetValueExW(hKey, L"HotkeyDisplayMs", 0, REG_DWORD, (const BYTE*)&g_settings.hotkeyDisplayMs, sizeof(DWORD));
-    RegSetValueExW(hKey, L"PollIntervalMs", 0, REG_DWORD, (const BYTE*)&g_settings.pollIntervalMs, sizeof(DWORD));
-    RegSetValueExW(hKey, L"Location", 0, REG_DWORD, (const BYTE*)&g_settings.location, sizeof(DWORD));
-    RegSetValueExW(hKey, L"Opacity", 0, REG_DWORD, (const BYTE*)&g_settings.opacity, sizeof(DWORD));
-    RegSetValueExW(hKey, L"FontSize", 0, REG_DWORD, (const BYTE*)&g_settings.fontSize, sizeof(DWORD));
-    RegSetValueExW(hKey, L"BgColor", 0, REG_DWORD, (const BYTE*)&g_settings.bgColor, sizeof(DWORD));
-    RegSetValueExW(hKey, L"FontColor", 0, REG_DWORD, (const BYTE*)&g_settings.fontColor, sizeof(DWORD));
-    DWORD pause = g_settings.pauseOnStartup ? 1 : 0;
-    RegSetValueExW(hKey, L"PauseOnStartup", 0, REG_DWORD, (const BYTE*)&pause, sizeof(DWORD));
-    RegCloseKey(hKey);
-}
-
-static void LoadSettings() {
-    HKEY hKey;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, REG_KEY, 0, KEY_READ, &hKey) != ERROR_SUCCESS) return;
-    auto readDword = [&](const wchar_t* name, DWORD& out, bool& found) {
-        DWORD type = 0, cb = sizeof(DWORD);
-        LONG res = RegQueryValueExW(hKey, name, nullptr, &type, (LPBYTE)&out, &cb);
-        found = (res == ERROR_SUCCESS);
-    };
-    DWORD v = 0; bool found = false;
-    readDword(L"AutoDisplayMs", v, found); if (found && v > 0) g_settings.autoDisplayMs = ClampInt((int)v, SHOWTIME_MIN, SHOWTIME_MAX);
-    readDword(L"HotkeyDisplayMs", v, found); if (found && v > 0) g_settings.hotkeyDisplayMs = ClampInt((int)v, HOTKEYTIME_MIN, HOTKEYTIME_MAX);
-    readDword(L"PollIntervalMs", v, found); if (found && v > 0) g_settings.pollIntervalMs = ClampInt((int)v, POLL_MIN, POLL_MAX);
-    readDword(L"Location", v, found); if (found && v < LOCATION_COUNT) g_settings.location = (int)v;
-    readDword(L"Opacity", v, found); if (found && v > 0 && v <= 100) g_settings.opacity = ClampInt((int)v, OPACITY_MIN, OPACITY_MAX);
-    readDword(L"FontSize", v, found); if (found && v > 0 && v <= FONTSIZE_MAX) g_settings.fontSize = ClampInt((int)v, FONTSIZE_MIN, FONTSIZE_MAX);
-    readDword(L"BgColor", v, found); if (found) g_settings.bgColor = (COLORREF)v;
-    readDword(L"FontColor", v, found); if (found) g_settings.fontColor = (COLORREF)v;
-    readDword(L"PauseOnStartup", v, found); if (found) g_settings.pauseOnStartup = (v != 0);
-    RegCloseKey(hKey);
-}
-
-// ---- Language helpers ----
-static std::wstring GetLanguageShort(LANGID lid) {
-    wchar_t buf[16] = {};
-    if (lid == 0) return L"??";
-    if (GetLocaleInfoW(lid, LOCALE_SISO639LANGNAME, buf, 16) == 0) return L"??";
-    for (auto& c : buf) if (c >= L'a' && c <= L'z') c = static_cast<wchar_t>(c - 32);
-    return buf;
-}
-
-static std::wstring GetLanguageFull(LANGID lid) {
-    wchar_t buf[128] = {};
-    if (lid == 0) return L"Unknown";
-    if (GetLocaleInfoW(lid, LOCALE_SNATIVELANGNAME, buf, 128) == 0) {
-        if (GetLocaleInfoW(lid, LOCALE_SLANGUAGE, buf, 128) == 0) return L"Unknown";
-    }
-    return buf;
-}
-
-static std::wstring BuildText(HKL hkl) {
-    if (!hkl) return L"Unknown language";
-    LANGID lid = LOWORD(reinterpret_cast<UINT_PTR>(hkl));
-    std::wstring code = GetLanguageShort(lid);
-    std::wstring full = GetLanguageFull(lid);
-    if (code == L"??" && full == L"Unknown") return L"Unknown language";
-    return code + L"  " + full;
-}
-
-struct ForegroundInfo {
-    HWND hwnd = nullptr;
-    DWORD tid = 0;
-    HKL hkl = nullptr;
-};
-
-static ForegroundInfo GetForegroundInfo() {
-    ForegroundInfo info;
-    info.hwnd = GetForegroundWindow();
-    if (!info.hwnd) return info;
-    info.tid = GetWindowThreadProcessId(info.hwnd, nullptr);
-    info.hkl = GetKeyboardLayout(info.tid);
-    if (!info.hkl) info.hkl = GetKeyboardLayout(0);
-    return info;
-}
 
 // ---- OSD window ----
 static void RecreateOSDFont() {
@@ -1368,7 +1287,7 @@ static void ReadControlsIntoPending(HWND hwnd, bool normalize) {
 static void CommitSettings(HWND hwnd, bool close) {
     ReadControlsIntoPending(hwnd, true);
     g_settings = g_settingsPending;
-    SaveSettings();
+    SaveSettings(g_settings);
     g_settingsBackup = g_settings;
     ApplyPendingPreview();
     if (close) {
@@ -1792,7 +1711,7 @@ static LRESULT CALLBACK TrayProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             ShowCurrentLanguageOSD();
         } else if (id >= IDM_DURATION_BASE && id < IDM_DURATION_BASE + DURATION_PRESET_COUNT) {
             g_settings.autoDisplayMs = DURATION_PRESETS_MS[id - IDM_DURATION_BASE];
-            SaveSettings();
+            SaveSettings(g_settings);
             if (g_hSettings) {
                 g_settingsPending.autoDisplayMs = g_settings.autoDisplayMs;
                 g_settingsBackup.autoDisplayMs = g_settings.autoDisplayMs;
@@ -1824,7 +1743,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     GdiplusStartupInput gsi;
     GdiplusStartup(&g_gdiplusToken, &gsi, nullptr);
 
-    LoadSettings();
+    LoadSettings(g_settings);
     g_paused = g_settings.pauseOnStartup;
 
     HANDLE mutex = CreateMutexW(nullptr, TRUE, L"LanguageOSD_SingleInstance_Mutex");
