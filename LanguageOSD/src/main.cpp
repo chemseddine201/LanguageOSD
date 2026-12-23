@@ -2,10 +2,7 @@
 // Foreground-window keyboard-language detection + semi-transparent OSD overlay.
 // Settings panel (tray right-click): display time, location, opacity,
 // font size, background/font colors, and more - with real-time preview.
-#define _WIN32_WINNT 0x0A00
-#define WINVER 0x0A00
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
+#include "app/platform.hpp"
 #include <windowsx.h>
 #include <objidl.h>
 #include <shellapi.h>
@@ -21,6 +18,10 @@
 #include <cstdlib>
 #include <cwchar>
 
+#include "app/app_constants.hpp"
+#include "app/settings_types.hpp"
+#include "app/util.hpp"
+
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "gdiplus.lib")
@@ -34,110 +35,14 @@
 #pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 #endif
 
+using namespace languageosd;
 using namespace Gdiplus;
 
-// ---- Constants ----
-static const wchar_t* APP_NAME = L"LanguageOSD";
-static const wchar_t* OSD_CLASS = L"LanguageOSD_OSD";
-static const wchar_t* TRAY_CLASS = L"LanguageOSD_Tray";
-static const wchar_t* SETTINGS_CLASS = L"LanguageOSD_Settings";
-static const wchar_t* SWATCH_CLASS = L"LanguageOSD_Swatch";
-static const wchar_t* SLIDER_CLASS = L"LanguageOSD_Slider";
-static const wchar_t* PICKER_CLASS = L"LanguageOSD_Picker";
-
-static const int IDI_APP_ICON = 101;
-
-static const int TIMER_POLL = 1;
-static const int TIMER_HIDE = 2;
-static const int TIMER_FADE = 3;
-static const int HOTKEY_ID = 1;
-static const UINT WM_TRAYICON = WM_APP + 1;
-static const UINT WM_APP_PICKER_CHANGED = WM_APP + 10;
-static const UINT WM_APP_REFRESH_CONTROLS = WM_APP + 11;
-
-static const int OSD_WIDTH = 360;
-static const int OSD_HEIGHT = 120;
-static const int FADE_STEP_MS = 16;
-static const int FADE_DURATION_MS = 300;
-
-static const wchar_t* REG_KEY = L"Software\\LanguageOSD";
-
-// Tray menu ids
-static const int IDM_PAUSE = 1001;
-static const int IDM_EXIT = 1002;
-static const int IDM_SETTINGS = 1003;
-static const int IDM_SHOW_NOW = 1004;
-static const int IDM_DURATION_BASE = 1100;
-static const int DURATION_PRESETS_MS[] = { 1000, 2000, 3000, 5000, 8000, 10000 };
-static const int DURATION_PRESET_COUNT = 6;
-
-// Control IDs (settings window)
-enum : int {
-    IDC_SHOWTIME_EDIT = 2001,
-    IDC_SHOWTIME_SPIN,
-    IDC_HOTKEY_EDIT,
-    IDC_HOTKEY_SPIN,
-    IDC_POLL_EDIT,
-    IDC_POLL_SPIN,
-    IDC_OPACITY_SLIDER,
-    IDC_OPACITY_EDIT,
-    IDC_FONTSIZE_EDIT,
-    IDC_FONTSIZE_SPIN,
-    IDC_BGCOLOR_SWATCH,
-    IDC_BGCOLOR_TEXT,
-    IDC_BGCOLOR_BTN,
-    IDC_FGCOLOR_SWATCH,
-    IDC_FGCOLOR_TEXT,
-    IDC_FGCOLOR_BTN,
-    IDC_PAUSE_CHK,
-    IDC_POSITION_PICKER,
-    IDC_APPLY_BTN,
-    IDC_OK_BTN,
-    IDC_CANCEL_BTN,
-    IDC_RESET_BTN
-};
-
-// Settings ranges
-static const int SHOWTIME_MIN = 100, SHOWTIME_MAX = 60000;
-static const int HOTKEYTIME_MIN = 100, HOTKEYTIME_MAX = 60000;
-static const int POLL_MIN = 50, POLL_MAX = 5000;
-static const int FONTSIZE_MIN = 8, FONTSIZE_MAX = 200;
-static const int OPACITY_MIN = 10, OPACITY_MAX = 100;
-
-// Location names (3x3 grid)
-static const wchar_t* LOCATION_NAMES[] = {
-    L"Top-left",       L"Top-center",      L"Top-right",
-    L"Middle-left",    L"Center",          L"Middle-right",
-    L"Bottom-left",    L"Bottom-center",   L"Bottom-right"
-};
-static const int LOCATION_COUNT = 9;
-
-// Palette
-static const COLORREF CLR_WINDOW_BG = RGB(0xF3, 0xF3, 0xF3);
-static const COLORREF CLR_CARD_BG = RGB(0xFF, 0xFF, 0xFF);
-static const COLORREF CLR_CARD_BORDER = RGB(0xE2, 0xE2, 0xE2);
-static const COLORREF CLR_TEXT = RGB(0x1F, 0x1F, 0x1F);
-static const COLORREF CLR_TEXT_SECONDARY = RGB(0x6B, 0x6B, 0x6B);
-static const COLORREF CLR_ACCENT = RGB(0x00, 0x67, 0xC0);
-
-// ---- Settings ----
-struct Settings {
-    int autoDisplayMs = 2000;   // auto-hide time (ms)
-    int hotkeyDisplayMs = 1000; // hotkey display time (ms)
-    int pollIntervalMs = 120;   // detection poll interval (ms)
-    int location = 4;           // 0..8 grid location
-    int opacity = 90;           // 0..100 percent
-    int fontSize = 40;          // font size in pixels (logical height)
-    COLORREF bgColor = RGB(0x2D, 0x2D, 0x2D);
-    COLORREF fontColor = RGB(255, 255, 255);
-    bool pauseOnStartup = false;
-};
-
+// ---- Globals ----
 static Settings g_settings;
 static Settings g_settingsPending; // edited live in the settings panel
 static Settings g_settingsBackup;  // snapshot for Cancel
 
-// ---- Globals ----
 static HINSTANCE g_hInst = nullptr;
 static HWND g_hOSD = nullptr;
 static HWND g_hTray = nullptr;
@@ -166,10 +71,6 @@ static HFONT g_uiFontSection = nullptr;
 static HFONT g_uiFontName = nullptr;
 static HBRUSH g_brushCard = nullptr;
 static ULONG_PTR g_gdiplusToken = 0;
-
-static int ClampInt(int v, int lo, int hi) {
-    return v < lo ? lo : (v > hi ? hi : v);
-}
 
 // ---- Forward declarations ----
 static void PollForChanges();
